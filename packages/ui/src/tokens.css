@@ -1,0 +1,31 @@
+/* Mirrors tokens.ts. Thai text rule: no letter-spacing, body line-height >= 1.6. */
+:root {
+  --jlp-paper: #f5f3ee;
+  --jlp-surface: #ffffff;
+  --jlp-surface-muted: #fbfaf7;
+  --jlp-ink: #17202a;
+  --jlp-ink-2: #4a5561;
+  --jlp-ink-body: #3b4652;
+  --jlp-line: #d9d5cc;
+  --jlp-primary: #1d4f7c;
+  --jlp-primary-strong: #123553;
+  --jlp-primary-tint: #e3ecf4;
+  --jlp-alert: #c2510f;
+  --jlp-alert-tint: #fff4ea;
+
+  --jlp-hz-flood: #1f6fb2;
+  --jlp-hz-fire: #c2410c;
+  --jlp-hz-quake: #6d4c9a;
+  --jlp-hz-pm25: #6b747d;
+  --jlp-hz-accident: #b7791f;
+
+  --jlp-depth-1: #cfe3f3;
+  --jlp-depth-2: #8dbbe0;
+  --jlp-depth-3: #4b8cc4;
+  --jlp-depth-4: #1f5a92;
+
+  --jlp-radius-sm: 8px;
+  --jlp-radius-md: 12px;
+  --jlp-radius-lg: 16px;
+  --jlp-touch: 44px;
+}

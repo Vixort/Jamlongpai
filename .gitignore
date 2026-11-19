@@ -1,0 +1,13 @@
+node_modules
+.next
+.turbo
+dist
+coverage
+.env*
+!.env.example
+*.tsbuildinfo
+next-env.d.ts
+.vercel
+# raw geodata is large; pipeline outputs go to object storage
+data/raw
+data/out

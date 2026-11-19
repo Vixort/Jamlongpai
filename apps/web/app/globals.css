@@ -1,0 +1,45 @@
+@import "tailwindcss";
+@import "@jamlongpai/ui/tokens.css";
+
+@theme inline {
+  --color-paper: var(--jlp-paper);
+  --color-surface: var(--jlp-surface);
+  --color-surface-muted: var(--jlp-surface-muted);
+  --color-ink: var(--jlp-ink);
+  --color-ink-2: var(--jlp-ink-2);
+  --color-ink-body: var(--jlp-ink-body);
+  --color-line: var(--jlp-line);
+  --color-primary: var(--jlp-primary);
+  --color-primary-strong: var(--jlp-primary-strong);
+  --color-primary-tint: var(--jlp-primary-tint);
+  --color-alert: var(--jlp-alert);
+  --color-alert-tint: var(--jlp-alert-tint);
+  --color-hz-flood: var(--jlp-hz-flood);
+  --color-hz-fire: var(--jlp-hz-fire);
+  --color-hz-quake: var(--jlp-hz-quake);
+  --color-hz-pm25: var(--jlp-hz-pm25);
+  --color-hz-accident: var(--jlp-hz-accident);
+  --font-sans: var(--font-body), system-ui, sans-serif;
+  --font-display: var(--font-heading), var(--font-body), sans-serif;
+  --font-mono: var(--font-num), ui-monospace, monospace;
+}
+
+html {
+  background: var(--jlp-paper);
+  color: var(--jlp-ink);
+}
+body {
+  font-family: var(--font-sans);
+  font-size: 17px;
+  line-height: 1.7;
+}
+h1,
+h2,
+h3 {
+  font-family: var(--font-display);
+  line-height: 1.3;
+}
+:focus-visible {
+  outline: 3px solid var(--jlp-primary);
+  outline-offset: 2px;
+}
