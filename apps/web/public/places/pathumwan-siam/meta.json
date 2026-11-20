@@ -1,0 +1,11 @@
+{
+  "width": 140,
+  "height": 140,
+  "cellSize": 10,
+  "origin": [
+    -700,
+    -700
+  ],
+  "terrain": "synthetic-basin",
+  "builtAt": "2026-11-20"
+}

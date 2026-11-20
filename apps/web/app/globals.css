@@ -12,6 +12,7 @@
   --color-primary: var(--jlp-primary);
   --color-primary-strong: var(--jlp-primary-strong);
   --color-primary-tint: var(--jlp-primary-tint);
+  --color-accent: var(--jlp-accent);
   --color-alert: var(--jlp-alert);
   --color-alert-tint: var(--jlp-alert-tint);
   --color-hz-flood: var(--jlp-hz-flood);
@@ -42,4 +43,146 @@ h3 {
 :focus-visible {
   outline: 3px solid var(--jlp-primary);
   outline-offset: 2px;
+}
+
+/* Simulate page motion. Components apply these with motion-safe:, so reduced motion stops them. */
+@keyframes jlpwave {
+  to {
+    transform: translateX(-50%);
+  }
+}
+@keyframes jlpdrip {
+  0% {
+    transform: translateY(-4px);
+    opacity: 0;
+  }
+  30% {
+    opacity: 1;
+  }
+  100% {
+    transform: translateY(10px);
+    opacity: 0;
+  }
+}
+@keyframes jlpflow {
+  to {
+    background-position: 20px 0;
+  }
+}
+@keyframes jlpgauge {
+  50% {
+    transform: translateX(-20px);
+  }
+}
+
+.jlp-range {
+  appearance: none;
+  width: 100%;
+  height: 28px;
+  background: transparent;
+  cursor: pointer;
+}
+.jlp-range::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--range, var(--jlp-primary)) var(--fill, 0%),
+    var(--range-track, var(--jlp-line)) var(--fill, 0%)
+  );
+}
+.jlp-range::-moz-range-track {
+  height: 8px;
+  border-radius: 999px;
+  background: linear-gradient(
+    to right,
+    var(--range, var(--jlp-primary)) var(--fill, 0%),
+    var(--range-track, var(--jlp-line)) var(--fill, 0%)
+  );
+}
+.jlp-range::-webkit-slider-thumb {
+  appearance: none;
+  width: 26px;
+  height: 26px;
+  margin-top: -9px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--range, var(--jlp-primary));
+  box-shadow: 0 2px 6px rgb(0 0 0 / 0.2);
+}
+.jlp-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--range, var(--jlp-primary));
+}
+
+/* Home page motion, applied with motion-safe: in components. */
+@keyframes jlpfall {
+  from {
+    transform: translateY(0) rotate(12deg);
+  }
+  to {
+    transform: translateY(960px) rotate(12deg);
+  }
+}
+@keyframes jlpflood {
+  0%,
+  100% {
+    transform: translateY(26px);
+  }
+  50% {
+    transform: translateY(0);
+  }
+}
+@keyframes jlpflick {
+  0%,
+  100% {
+    transform: scale(1, 1);
+    opacity: 0.9;
+  }
+  50% {
+    transform: scale(0.85, 1.18);
+    opacity: 1;
+  }
+}
+@keyframes jlpclimb {
+  to {
+    transform: translate(118px, -58px);
+  }
+}
+@keyframes jlpshake {
+  0%,
+  100% {
+    transform: rotate(0);
+  }
+  20% {
+    transform: rotate(-3deg);
+  }
+  40% {
+    transform: rotate(2.5deg);
+  }
+  60% {
+    transform: rotate(-1.5deg);
+  }
+  80% {
+    transform: rotate(1deg);
+  }
+}
+@keyframes jlpseis {
+  to {
+    transform: translateX(-80px);
+  }
+}
+@keyframes jlpdrift {
+  from {
+    transform: translateX(-30px);
+  }
+  to {
+    transform: translateX(30px);
+  }
+}
+.jlp-svg * {
+  transform-box: fill-box;
 }

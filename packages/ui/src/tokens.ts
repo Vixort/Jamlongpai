@@ -3,18 +3,19 @@
  * Keep this file and tokens.css in sync.
  */
 export const color = {
-  paper: '#F5F3EE',
-  surface: '#FFFFFF',
-  surfaceMuted: '#FBFAF7',
-  ink: '#17202A',
-  ink2: '#4A5561',
-  inkBody: '#3B4652',
-  line: '#D9D5CC',
-  primary: '#1D4F7C',
-  primaryStrong: '#123553',
-  primaryTint: '#E3ECF4',
-  alert: '#C2510F',
-  alertTint: '#FFF4EA',
+  paper: '#F2ECE1',
+  surface: '#FBF8F2',
+  surfaceMuted: '#F7F2E9',
+  ink: '#1D1B18',
+  ink2: '#5A534A',
+  inkBody: '#3E3932',
+  line: '#DDD3C3',
+  primary: '#0F5C55',
+  primaryStrong: '#0a403b',
+  primaryTint: '#DCEBE6',
+  alert: '#C8432B',
+  accent: '#E89B2D',
+  alertTint: '#FCEBE4',
 } as const;
 
 /** Data colours, one per hazard. Never use these for UI chrome. */

@@ -65,6 +65,15 @@ export interface FeaturedPlace {
   hazard: string;
   hazardId: HazardCard['id'] | 'tsunami';
   status: HazardStatus;
+  /** Only for places with a prebuilt city model (`pnpm build:city`). */
+  model?: {
+    /** Centre of the square model area, WGS84. */
+    center: { lat: number; lon: number };
+    /** Edge length of the square model area in metres. */
+    sizeM: number;
+    /** Where rain water collects first; the flood spreads from here. */
+    lowSpot: { name: string; lat: number; lon: number };
+  };
 }
 
 export const featuredPlaces: FeaturedPlace[] = [
@@ -75,6 +84,11 @@ export const featuredPlaces: FeaturedPlace[] = [
     hazard: 'น้ำท่วมขัง',
     hazardId: 'flood',
     status: 'ready',
+    model: {
+      center: { lat: 13.7655, lon: 100.544 },
+      sizeM: 1400,
+      lowSpot: { name: 'ดินแดง', lat: 13.7662, lon: 100.5478 },
+    },
   },
   {
     slug: 'pathumwan-siam',
@@ -83,6 +97,11 @@ export const featuredPlaces: FeaturedPlace[] = [
     hazard: 'น้ำท่วมขัง',
     hazardId: 'flood',
     status: 'ready',
+    model: {
+      center: { lat: 13.7462, lon: 100.532 },
+      sizeM: 1400,
+      lowSpot: { name: 'แยกปทุมวัน', lat: 13.7467, lon: 100.529 },
+    },
   },
   { slug: 'doi-suthep', name: 'ดอยสุเทพ', area: 'เชียงใหม่', hazard: 'ไฟป่า', hazardId: 'wildfire', status: 'soon' },
   { slug: 'patong', name: 'หาดป่าตอง', area: 'ภูเก็ต', hazard: 'สึนามิ', hazardId: 'tsunami', status: 'planned' },
