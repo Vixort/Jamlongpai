@@ -40,6 +40,7 @@ export function SimulateClient({ slug }: { slug: string }) {
   const [error, setError] = useState(false);
   const reducedMotion = useReducedMotion();
   const zoomRef = useRef<((dir: 1 | -1) => void) | null>(null);
+  const [night, setNight] = useState(false);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -116,12 +117,41 @@ export function SimulateClient({ slug }: { slug: string }) {
             peakCm={sim.impact.peak}
             reducedMotion={reducedMotion}
             zoomRef={zoomRef}
+            night={night}
           />
         ) : (
           <StageMessage text={error ? 'โหลดข้อมูลเมืองไม่สำเร็จ ลองรีเฟรชหน้าอีกครั้ง' : 'กำลังโหลดข้อมูลเมือง…'} />
         )}
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-4 md:p-6">
           <PlacePicker current={slug} />
+          <button
+            type="button"
+            aria-pressed={night}
+            onClick={() => setNight((n) => !n)}
+            className="pointer-events-auto ml-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold md:px-4 text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)]"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="size-4"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+            >
+              {night ? (
+                <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" strokeLinejoin="round" />
+              ) : (
+                <>
+                  <circle cx="12" cy="12" r="4" />
+                  <path
+                    d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+                    strokeLinecap="round"
+                  />
+                </>
+              )}
+            </svg>
+            <span className="sr-only md:not-sr-only">{night ? 'กลางคืน' : 'กลางวัน'}</span>
+          </button>
           <div
             className="pointer-events-auto hidden rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] p-1 backdrop-blur-[16px] md:flex"
             aria-hidden="true"

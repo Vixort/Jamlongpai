@@ -9,11 +9,20 @@ export interface CityData extends CityInput {
   /** o = one-way, e = deck level for bridges and expressways. */
   roads: { c: [number, number][]; w: number; k: string; n?: string; o?: 1; e?: number }[];
   water: { p?: [number, number][]; c?: [number, number][]; w?: number }[];
-  buildings: { p: [number, number][]; h: number; u?: BuildingUse }[];
+  /** Footprint, height (m), use, and storeys when the source knows them. */
+  buildings: { p: [number, number][]; h: number; u?: BuildingUse; f?: number }[];
   green?: { p: [number, number][] }[];
+  /** Rail lines from OSM; e = deck height in metres (0 = at grade). */
+  rail?: { c: [number, number][]; e: number }[];
+  /** Construction sites, drawn with a corrugated hoarding round the edge. */
+  sites?: { p: [number, number][] }[];
+  /** Bus stop positions. */
+  stops?: [number, number][];
+  /** Named landmark buildings (GISTDA): roof position and height, shown as labels when zoomed in. */
+  landmarks?: { n: string; x: number; y: number; h: number; u: BuildingUse }[];
 }
 
-export type BuildingUse = 'home' | 'shop' | 'office' | 'civic' | 'temple' | 'industry' | 'other';
+export type BuildingUse = 'home' | 'flat' | 'shop' | 'office' | 'civic' | 'temple' | 'industry' | 'other';
 
 export interface TerrainMeta {
   width: number;

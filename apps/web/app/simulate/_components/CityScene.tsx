@@ -1,13 +1,18 @@
 'use client';
 
 import { depthColor } from '@jamlongpai/ui';
-import { Html, OrbitControls } from '@react-three/drei';
+import { Environment, Html, Lightformer, OrbitControls } from '@react-three/drei';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { useEffect, useMemo, useRef } from 'react';
+import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing';
+import { ToneMappingMode } from 'postprocessing';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { CityData, TerrainMeta } from '../_lib/model';
 import { buildBuildings, buildingMaterials } from './buildings';
-import { buildStreets, buildTrees, grainTexture } from './streets';
+import { onPbrLoaded, pbr } from './pbr';
+import { buildProps, depthAt, type Instance, vehicleMatrices } from './props';
+import { buildStreets, buildTrees, grainTexture, groundTexture } from './streets';
+import { waterMaterial } from './water';
 
 type Pt = [number, number];
 
@@ -28,17 +33,138 @@ export interface CitySceneProps {
   variant?: 'explore' | 'hero';
   /** Text before the depth in the low-spot pin. */
   label?: string;
+  /** Night: lit windows, glowing shop signs and street lamps, moonlight instead of sun. */
+  night?: boolean;
+}
+
+export type Quality = 'high' | 'medium' | 'low';
+
+/**
+ * What each quality tier draws. The tier starts from a guess about the device and then follows
+ * the measured frame rate (see QualityMonitor).
+ */
+const TIERS: Record<Quality, { dpr: number; ao: boolean; shadow: number; details: boolean }> = {
+  high: { dpr: 1.5, ao: true, shadow: 4096, details: true },
+  medium: { dpr: 1.25, ao: false, shadow: 2048, details: true },
+  low: { dpr: 1, ao: false, shadow: 0, details: false },
+};
+const ORDER: Quality[] = ['low', 'medium', 'high'];
+
+/** First guess: phones and small or low-memory machines start at medium. `?quality=` overrides. */
+function initialQuality(): Quality {
+  if (typeof window === 'undefined') return 'medium';
+  const forced = new URLSearchParams(window.location.search).get('quality');
+  if (forced === 'high' || forced === 'medium' || forced === 'low') return forced;
+  const nav = navigator as Navigator & { deviceMemory?: number };
+  const weak = (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4;
+  return window.innerWidth < 768 || weak ? 'medium' : 'high';
+}
+
+/**
+ * Measures frame rate only while frames are actually streaming (rain, hero orbit, dragging): with
+ * an on-demand canvas, idle gaps would read as a terrible frame rate. Two slow windows in a row
+ * step quality down; four fast ones step it back up, never above the starting tier, at most twice.
+ */
+function QualityMonitor({
+  quality,
+  ceiling,
+  onChange,
+}: {
+  quality: Quality;
+  ceiling: Quality;
+  onChange: (q: Quality) => void;
+}) {
+  const acc = useRef({ time: 0, frames: 0, slow: 0, fast: 0, ups: 0, warm: 0 });
+  useFrame((_, dt) => {
+    const a = acc.current;
+    if (dt > 0.25) return; // idle gap, not a slow frame
+    if (a.warm < 2) {
+      a.warm += dt; // let shaders compile and textures upload first
+      return;
+    }
+    a.time += dt;
+    a.frames++;
+    if (a.time < 2) return;
+    const fps = a.frames / a.time;
+    a.time = 0;
+    a.frames = 0;
+    const at = ORDER.indexOf(quality);
+    if (fps < 26) {
+      a.fast = 0;
+      if (++a.slow >= 2 && at > 0) {
+        a.slow = 0;
+        a.warm = 0;
+        onChange(ORDER[at - 1] as Quality);
+      }
+    } else if (fps > 55) {
+      a.slow = 0;
+      if (++a.fast >= 4 && at < ORDER.indexOf(ceiling) && a.ups < 2) {
+        a.fast = 0;
+        a.ups++;
+        a.warm = 0;
+        onChange(ORDER[at + 1] as Quality);
+      }
+    } else {
+      a.slow = 0;
+      a.fast = 0;
+    }
+  });
+  return null;
 }
 
 // City x (east) → three x, city y (north) → three -z.
 const toV = ([x, y]: Pt, h = 0) => new THREE.Vector3(x, h, -y);
 
 const SKY = '#0E1F1D';
+const NIGHT_SKY = '#060E0D';
 
-function Buildings({ city, hero }: { city: CityData; hero: boolean }) {
+function Buildings({
+  city,
+  hero,
+  night,
+  details,
+}: {
+  city: CityData;
+  hero: boolean;
+  night: boolean;
+  details: boolean;
+}) {
   const built = useMemo(() => buildBuildings(city), [city]);
   const materials = useMemo(() => buildingMaterials(hero ? 0.6 : 0.4), [hero]);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    // Night lights every window and shop that the textures mark as lit.
+    for (const m of materials) if (m.emissiveMap) m.emissiveIntensity = night ? 1.9 : hero ? 0.6 : 0.4;
+    invalidate();
+  }, [materials, night, hero, invalidate]);
   const clutter = useRef<THREE.InstancedMesh>(null);
+  const detail = useRef<THREE.InstancedMesh>(null);
+  useEffect(() => {
+    const im = detail.current;
+    if (!im) return;
+    built.details.forEach((c, i) => {
+      im.setMatrixAt(i, c.m);
+      im.setColorAt(i, c.c);
+    });
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    im.computeBoundingSphere();
+  }, [built]);
+  // Level of detail: awnings, AC units and balconies only once the camera is close enough to see them.
+  const near = useRef(false);
+  useFrame(({ camera, controls }) => {
+    const im = detail.current;
+    if (!im) return;
+    const target = (controls as unknown as { target?: THREE.Vector3 } | null)?.target;
+    const d = target ? camera.position.distanceTo(target) : camera.position.length();
+    // Hysteresis so it does not flicker at the threshold.
+    near.current = near.current ? d < 720 : d < 650;
+    const show = details && near.current;
+    if (im.visible !== show) {
+      im.visible = show;
+      invalidate();
+    }
+  });
   useEffect(() => {
     const im = clutter.current;
     if (!im) return;
@@ -58,8 +184,12 @@ function Buildings({ city, hero }: { city: CityData; hero: boolean }) {
   );
   return (
     <group>
-      <mesh geometry={built.geometry} material={materials} />
-      <instancedMesh ref={clutter} args={[undefined, undefined, built.clutter.length]}>
+      <mesh geometry={built.geometry} material={materials} castShadow receiveShadow />
+      <instancedMesh ref={clutter} args={[undefined, undefined, built.clutter.length]} castShadow receiveShadow>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial roughness={0.8} />
+      </instancedMesh>
+      <instancedMesh ref={detail} args={[undefined, undefined, built.details.length]} visible={false} receiveShadow>
         <boxGeometry args={[1, 1, 1]} />
         <meshStandardMaterial roughness={0.8} />
       </instancedMesh>
@@ -93,11 +223,11 @@ function Trees({ city }: { city: CityData }) {
   }, [trees]);
   return (
     <group>
-      <instancedMesh ref={canopy} args={[undefined, undefined, trees.length]}>
+      <instancedMesh ref={canopy} args={[undefined, undefined, trees.length]} castShadow>
         <icosahedronGeometry args={[1, 1]} />
         <meshStandardMaterial roughness={0.9} flatShading />
       </instancedMesh>
-      <instancedMesh ref={trunk} args={[undefined, undefined, trees.length]}>
+      <instancedMesh ref={trunk} args={[undefined, undefined, trees.length]} castShadow>
         <cylinderGeometry args={[0.35, 0.5, 1, 5]} />
         <meshStandardMaterial color="#5A4636" roughness={1} />
       </instancedMesh>
@@ -117,19 +247,185 @@ function Piers({ piers }: { piers: THREE.Matrix4[] }) {
     }
   }, [piers]);
   return (
-    <instancedMesh ref={ref} args={[undefined, undefined, piers.length]}>
+    <instancedMesh ref={ref} args={[undefined, undefined, piers.length]} castShadow receiveShadow>
       <boxGeometry args={[1, 1, 1]} />
       <meshStandardMaterial color="#9C9A92" roughness={0.9} />
     </instancedMesh>
   );
 }
 
+/** Soft round falloff for the pools of lamplight on the road. */
+function glowTexture() {
+  const cv = document.createElement('canvas');
+  cv.width = 64;
+  cv.height = 64;
+  const ctx = cv.getContext('2d') as CanvasRenderingContext2D;
+  const g = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
+  g.addColorStop(0, 'rgba(255,255,255,1)');
+  g.addColorStop(0.45, 'rgba(255,255,255,0.45)');
+  g.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, 64, 64);
+  const t = new THREE.CanvasTexture(cv);
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+function fill(im: THREE.InstancedMesh | null, list: Instance[]) {
+  if (!im) return;
+  list.forEach((p, i) => {
+    im.setMatrixAt(i, p.m);
+    im.setColorAt(i, p.c);
+  });
+  im.instanceMatrix.needsUpdate = true;
+  if (im.instanceColor) im.instanceColor.needsUpdate = true;
+  im.computeBoundingSphere();
+}
+
+/**
+ * Street life: power poles and wires, BTS viaduct, stalls, bus shelters, hoardings and traffic.
+ * Cars read the simulated depth under them, so a flooded street shows its cars going under.
+ */
+function StreetLife({
+  city,
+  meta,
+  depth,
+  depthVersion,
+  night,
+}: Pick<CitySceneProps, 'city' | 'meta' | 'depth' | 'depthVersion'> & { night: boolean }) {
+  const props = useMemo(() => buildProps(city, typeof window !== 'undefined' && window.innerWidth < 768), [city]);
+  const boxes = useRef<THREE.InstancedMesh>(null);
+  const poles = useRef<THREE.InstancedMesh>(null);
+  const canopies = useRef<THREE.InstancedMesh>(null);
+  const bodies = useRef<THREE.InstancedMesh>(null);
+  const tops = useRef<THREE.InstancedMesh>(null);
+  const lamps = useRef<THREE.InstancedMesh>(null);
+  const pools = useRef<THREE.InstancedMesh>(null);
+  const poolTex = useMemo(() => glowTexture(), []);
+  useEffect(() => {
+    const l = lamps.current;
+    const p = pools.current;
+    if (!l || !p) return;
+    props.lamps.forEach((m, i) => {
+      l.setMatrixAt(i, m);
+    });
+    const m = new THREE.Matrix4();
+    const flat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), -Math.PI / 2);
+    props.pools.forEach(([x, y], i) => {
+      p.setMatrixAt(i, m.compose(new THREE.Vector3(x, 0.4, -y), flat, new THREE.Vector3(16, 16, 1)));
+    });
+    for (const im of [l, p]) {
+      im.instanceMatrix.needsUpdate = true;
+      im.computeBoundingSphere();
+    }
+  }, [props]);
+  const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  const lastShadow = useRef(0);
+  const wires = useMemo(() => {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(props.wires, 3));
+    g.computeBoundingSphere();
+    return g;
+  }, [props]);
+  useEffect(() => {
+    fill(boxes.current, props.boxes);
+    fill(poles.current, props.poles);
+    fill(canopies.current, props.canopies);
+    gl.shadowMap.needsUpdate = true;
+    invalidate();
+    return () => wires.dispose();
+  }, [props, wires, gl, invalidate]);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: depthVersion signals a new depth array
+  useEffect(() => {
+    const b = bodies.current;
+    const t = tops.current;
+    if (!b || !t) return;
+    const mb = new THREE.Matrix4();
+    const mt = new THREE.Matrix4();
+    const c = new THREE.Color();
+    props.vehicles.forEach((v, i) => {
+      const topColor = vehicleMatrices(v, depthAt(meta, depth, v.x, v.y), mb, mt);
+      b.setMatrixAt(i, mb);
+      t.setMatrixAt(i, mt);
+      b.setColorAt(i, v.color);
+      t.setColorAt(i, c.set(topColor));
+    });
+    for (const im of [b, t]) {
+      im.instanceMatrix.needsUpdate = true;
+      if (im.instanceColor) im.instanceColor.needsUpdate = true;
+      im.computeBoundingSphere();
+    }
+    // Shadows are drawn on demand; refresh them at most twice a second while cars move.
+    const now = performance.now();
+    if (now - lastShadow.current > 500) {
+      lastShadow.current = now;
+      gl.shadowMap.needsUpdate = true;
+    }
+    invalidate();
+  }, [props, meta, depth, depthVersion, gl, invalidate]);
+  return (
+    <group>
+      <instancedMesh ref={boxes} args={[undefined, undefined, props.boxes.length]} castShadow receiveShadow>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial roughness={0.85} />
+      </instancedMesh>
+      <instancedMesh ref={poles} args={[undefined, undefined, props.poles.length]} castShadow>
+        <cylinderGeometry args={[0.5, 0.5, 1, 6]} />
+        <meshStandardMaterial roughness={0.9} />
+      </instancedMesh>
+      <instancedMesh ref={canopies} args={[undefined, undefined, props.canopies.length]} castShadow>
+        <coneGeometry args={[1, 1, 8]} />
+        <meshStandardMaterial roughness={0.8} side={THREE.DoubleSide} />
+      </instancedMesh>
+      <instancedMesh ref={bodies} args={[undefined, undefined, props.vehicles.length]} castShadow receiveShadow>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial roughness={0.35} metalness={0.3} />
+      </instancedMesh>
+      <instancedMesh ref={tops} args={[undefined, undefined, props.vehicles.length]} castShadow>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial roughness={0.2} metalness={0.4} />
+      </instancedMesh>
+      <lineSegments geometry={wires}>
+        <lineBasicMaterial color="#1E1E1C" transparent opacity={0.75} />
+      </lineSegments>
+      <instancedMesh ref={lamps} args={[undefined, undefined, props.lamps.length]}>
+        <boxGeometry args={[1, 1, 1]} />
+        <meshStandardMaterial color="#E8E4DA" emissive="#FFC774" emissiveIntensity={night ? 6 : 0} />
+      </instancedMesh>
+      <instancedMesh ref={pools} args={[undefined, undefined, props.pools.length]} visible={night} renderOrder={2}>
+        <planeGeometry args={[1, 1]} />
+        <meshBasicMaterial
+          map={poolTex}
+          color="#FFB861"
+          transparent
+          opacity={0.55}
+          blending={THREE.AdditiveBlending}
+          depthWrite={false}
+        />
+      </instancedMesh>
+    </group>
+  );
+}
+
 function Ground({ city }: { city: CityData }) {
   const streets = useMemo(() => buildStreets(city), [city]);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => onPbrLoaded(invalidate), [invalidate]);
   const tex = useMemo(() => {
-    const ground = grainTexture(5, true);
-    ground.repeat.set(city.sizeM / 16, city.sizeM / 16);
-    return { ground, asphalt: grainTexture(9, true), pavement: grainTexture(13, false) };
+    const ground = groundTexture();
+    ground.repeat.set(city.sizeM / 64, city.sizeM / 64);
+    // Street UVs are world metres / 14 (asphalt) and / 10 (pavement); ground UVs span the whole place.
+    return {
+      ground,
+      groundNormal: pbr('concrete', 'normal', city.sizeM / 3),
+      groundRough: pbr('concrete', 'rough', city.sizeM / 3),
+      asphalt: pbr('asphalt', 'color', 14 / 3.5),
+      asphaltNormal: pbr('asphalt', 'normal', 14 / 3.5),
+      asphaltRough: pbr('asphalt', 'rough', 14 / 3.5),
+      pavement: grainTexture(13, false),
+      pavementNormal: pbr('concrete', 'normal', 10 / 3),
+    };
   }, [city.sizeM]);
   const green = useMemo(() => {
     const shapes = (city.green ?? [])
@@ -149,32 +445,52 @@ function Ground({ city }: { city: CityData }) {
   }, [city]);
   return (
     <group>
-      <mesh rotation-x={-Math.PI / 2}>
+      <mesh rotation-x={-Math.PI / 2} receiveShadow>
         <planeGeometry args={[city.sizeM, city.sizeM]} />
-        <meshStandardMaterial color="#6A6E68" map={tex.ground} roughness={1} />
+        <meshStandardMaterial
+          color="#FFFFFF"
+          map={tex.ground}
+          normalMap={tex.groundNormal}
+          normalScale={[0.6, 0.6]}
+          roughnessMap={tex.groundRough}
+          roughness={1}
+        />
       </mesh>
-      <mesh geometry={green} position-y={0.05}>
+      <mesh geometry={green} position-y={0.05} receiveShadow>
         <meshStandardMaterial color="#4F7A3F" roughness={1} />
       </mesh>
-      <mesh geometry={streets.pavement}>
-        <meshStandardMaterial color="#A9A49A" map={tex.pavement} roughness={0.95} side={THREE.DoubleSide} />
+      <mesh geometry={streets.pavement} receiveShadow>
+        <meshStandardMaterial
+          color="#A9A49A"
+          map={tex.pavement}
+          normalMap={tex.pavementNormal}
+          roughness={0.95}
+          side={THREE.DoubleSide}
+        />
       </mesh>
       <mesh geometry={streets.canals}>
         <meshStandardMaterial color="#3D6B66" roughness={0.35} side={THREE.DoubleSide} />
       </mesh>
-      <mesh geometry={ponds} position-y={0.14}>
+      <mesh geometry={ponds} position-y={0.14} receiveShadow>
         <meshStandardMaterial color="#3D6B66" roughness={0.35} />
       </mesh>
-      <mesh geometry={streets.asphalt}>
-        <meshStandardMaterial color="#4C4F53" map={tex.asphalt} roughness={0.9} side={THREE.DoubleSide} />
+      <mesh geometry={streets.asphalt} receiveShadow>
+        <meshStandardMaterial
+          color="#FFFFFF"
+          map={tex.asphalt}
+          normalMap={tex.asphaltNormal}
+          roughnessMap={tex.asphaltRough}
+          roughness={1}
+          side={THREE.DoubleSide}
+        />
       </mesh>
-      <mesh geometry={streets.deck}>
+      <mesh geometry={streets.deck} castShadow receiveShadow>
         <meshStandardMaterial color="#B3B0A6" roughness={0.9} side={THREE.DoubleSide} />
       </mesh>
-      <mesh geometry={streets.white}>
+      <mesh geometry={streets.white} receiveShadow>
         <meshStandardMaterial color="#EDEBE4" roughness={0.6} side={THREE.DoubleSide} />
       </mesh>
-      <mesh geometry={streets.yellow}>
+      <mesh geometry={streets.yellow} receiveShadow>
         <meshStandardMaterial color="#E9B43C" roughness={0.6} side={THREE.DoubleSide} />
       </mesh>
       <Piers piers={streets.piers} />
@@ -183,7 +499,16 @@ function Ground({ city }: { city: CityData }) {
   );
 }
 
-function Water({ meta, depth, depthVersion }: Pick<CitySceneProps, 'meta' | 'depth' | 'depthVersion'>) {
+const SUN_HERO: [number, number, number] = [-700, 750, 550];
+const SUN_EXPLORE: [number, number, number] = [650, 800, 450];
+
+type WaterProps = Pick<CitySceneProps, 'meta' | 'depth' | 'depthVersion' | 'rain' | 'reducedMotion'> & {
+  hero: boolean;
+  night: boolean;
+};
+
+/** Flood water: legend colour per depth, with ripples, sky reflection, sun glint and rain rings. */
+function Water({ meta, depth, depthVersion, rain, reducedMotion, hero, night }: WaterProps) {
   const tex = useMemo(() => {
     const t = new THREE.DataTexture(new Uint8Array(meta.width * meta.height * 4), meta.width, meta.height);
     t.magFilter = THREE.LinearFilter;
@@ -191,33 +516,55 @@ function Water({ meta, depth, depthVersion }: Pick<CitySceneProps, 'meta' | 'dep
     t.colorSpace = THREE.SRGBColorSpace;
     return t;
   }, [meta]);
+  const material = useMemo(
+    () => waterMaterial(tex, new THREE.Vector3(...(hero ? SUN_HERO : SUN_EXPLORE))),
+    [tex, hero],
+  );
+  useEffect(() => () => material.dispose(), [material]);
   const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    // At night the water mirrors a dark sky and the moon instead of the overcast day.
+    const u = material.uniforms;
+    (u.uSkyLow as THREE.IUniform<THREE.Color>).value.set(night ? '#14232A' : '#6F8A90');
+    (u.uSkyHigh as THREE.IUniform<THREE.Color>).value.set(night ? '#24363E' : '#A9BEC1');
+    (u.uSunColor as THREE.IUniform<THREE.Color>).value.set(night ? '#9DB2D6' : '#FFE6C4');
+    (u.uNight as THREE.IUniform<number>).value = night ? 1 : 0;
+    invalidate();
+  }, [material, night, invalidate]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: depthVersion signals a new depth array
   useEffect(() => {
     const data = tex.image.data as Uint8Array;
     const c = new THREE.Color();
+    // Dry cells keep the shallowest colour so the soft edge fades out in water colour, not black.
+    const dry = new THREE.Color(depthColor(3) ?? '#CFE3F3');
     for (let i = 0; i < depth.length; i++) {
-      const cm = (depth[i] as number) * 100;
-      const hex = cm >= 3 ? (depthColor(cm) ?? '#CFE3F3') : null;
-      if (!hex) {
-        data[i * 4 + 3] = 0;
-        continue;
-      }
-      c.set(hex);
+      const m = depth[i] as number;
+      const hex = m * 100 >= 3 ? depthColor(m * 100) : null;
+      if (hex) c.set(hex);
+      else c.copy(dry);
       data[i * 4] = Math.round(c.r * 255);
       data[i * 4 + 1] = Math.round(c.g * 255);
       data[i * 4 + 2] = Math.round(c.b * 255);
-      data[i * 4 + 3] = Math.round(Math.min(0.85, 0.45 + cm / 200) * 255);
+      data[i * 4 + 3] = Math.round(Math.min(1, Math.max(0, m) / 2) * 255);
     }
     tex.needsUpdate = true;
     invalidate();
   }, [tex, depth, depthVersion, invalidate]);
+  useFrame((_, dt) => {
+    const u = material.uniforms;
+    (u.uRain as THREE.IUniform<number>).value = reducedMotion ? 0 : rain;
+    if (!reducedMotion) (u.uTime as THREE.IUniform<number>).value += Math.min(dt, 0.1);
+  });
   const w = meta.width * meta.cellSize;
   const h = meta.height * meta.cellSize;
   return (
-    <mesh rotation-x={-Math.PI / 2} position={[meta.origin[0] + w / 2, 0.6, -(meta.origin[1] + h / 2)]}>
+    <mesh
+      rotation-x={-Math.PI / 2}
+      position={[meta.origin[0] + w / 2, 0.6, -(meta.origin[1] + h / 2)]}
+      material={material}
+      renderOrder={1}
+    >
       <planeGeometry args={[w, h]} />
-      <meshBasicMaterial map={tex} transparent depthWrite={false} />
     </mesh>
   );
 }
@@ -329,7 +676,7 @@ function Zoom({ zoomRef }: { zoomRef: NonNullable<CitySceneProps['zoomRef']> }) 
         .clone()
         .sub(target)
         .multiplyScalar(dir > 0 ? 0.8 : 1.25);
-      if (offset.length() < 250 || offset.length() > 2200) return;
+      if (offset.length() < 120 || offset.length() > 2200) return;
       camera.position.copy(target).add(offset);
       controls?.update();
       invalidate();
@@ -341,40 +688,189 @@ function Zoom({ zoomRef }: { zoomRef: NonNullable<CitySceneProps['zoomRef']> }) 
   return null;
 }
 
+/**
+ * Image-based light made in code (no HDRI download): an overcast bright dome, a warm patch on the
+ * sun's side and a darker street-level band. Rendered once into a small cube map, it gives glass
+ * and metal something to reflect and lifts the faces the sun misses.
+ */
+function Sky({ hero, night }: { hero: boolean; night: boolean }) {
+  const sunSide = hero ? -1 : 1;
+  return (
+    <Environment resolution={128} frames={1} environmentIntensity={night ? 0.12 : 0.55}>
+      <color attach="background" args={['#3B4A4A']} />
+      <Lightformer
+        form="circle"
+        intensity={1.6}
+        color="#E9F0F2"
+        position={[0, 60, 0]}
+        rotation-x={Math.PI / 2}
+        scale={90}
+      />
+      <Lightformer
+        form="rect"
+        intensity={2.4}
+        color="#FFD9A8"
+        position={[sunSide * 50, 25, 30]}
+        scale={[40, 18, 1]}
+        target={[0, 0, 0]}
+      />
+      <Lightformer
+        form="ring"
+        intensity={0.6}
+        color="#9FB3B5"
+        position={[0, 6, 0]}
+        rotation-x={Math.PI / 2}
+        scale={120}
+      />
+    </Environment>
+  );
+}
+
+/**
+ * Ambient occlusion: darkens the creases between buildings, where walls meet the ground and under
+ * the expressway, so the city sits on the ground instead of floating. Desktop only; phones skip it.
+ * The composer takes over tone mapping, so ACES is re-applied as the last pass.
+ */
+/** AO on capable screens; bloom at night so lamps, windows and signs halo a little. */
+function Effects({ ao, bloom }: { ao: boolean; bloom: boolean }) {
+  if (!ao && !bloom) return null;
+  const fx = [];
+  if (ao)
+    fx.push(<N8AO key="ao" aoRadius={10} distanceFalloff={1.5} intensity={2.2} quality="medium" color="#1A1612" />);
+  if (bloom)
+    fx.push(<Bloom key="bloom" intensity={0.8} luminanceThreshold={0.7} luminanceSmoothing={0.25} mipmapBlur />);
+  fx.push(<ToneMapping key="tone" mode={ToneMappingMode.ACES_FILMIC} />);
+  return <EffectComposer multisampling={4}>{fx}</EffectComposer>;
+}
+
+/** Landmark names fade in as the camera comes within ~750 m, so the overview stays uncluttered. */
+function Landmarks({ city }: { city: CityData }) {
+  const items = useMemo(() => city.landmarks ?? [], [city]);
+  const els = useRef<(HTMLDivElement | null)[]>([]);
+  const at = useMemo(() => items.map((l) => toV([l.x, l.y], l.h + 6)), [items]);
+  useFrame(({ camera }) => {
+    for (let i = 0; i < at.length; i++) {
+      const el = els.current[i];
+      const p = at[i];
+      if (!el || !p) continue;
+      const show = camera.position.distanceTo(p) < 750;
+      const v = show ? '1' : '0';
+      if (el.style.opacity !== v) el.style.opacity = v;
+    }
+  });
+  return (
+    <>
+      {items.map((l, i) => (
+        <Html key={l.n} position={at[i]} center zIndexRange={[4, 0]}>
+          <div
+            ref={(el) => {
+              els.current[i] = el;
+            }}
+            className="pointer-events-none flex flex-col items-center opacity-0 transition-opacity duration-300 motion-reduce:transition-none"
+          >
+            <span className="max-w-48 truncate whitespace-nowrap rounded-md bg-[rgba(14,22,21,0.82)] px-2 py-1 text-[13px] text-white leading-tight">
+              {l.n}
+            </span>
+            <span className="h-3 w-px bg-white/70" />
+          </div>
+        </Html>
+      ))}
+    </>
+  );
+}
+
+/**
+ * Afternoon sun with a shadow map over the whole place. The city never moves, so the shadow map is
+ * rendered once (and again when textures arrive) instead of every frame, which keeps rain smooth.
+ */
+function Sun({ size, hero, night, mapSize }: { size: number; hero: boolean; night: boolean; mapSize: number }) {
+  const light = useRef<THREE.DirectionalLight>(null);
+  const gl = useThree((s) => s.gl);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    const l = light.current;
+    if (!l) return;
+    // A new tier may change the map size: drop the old map so three allocates one at the new size.
+    if (mapSize > 0) l.shadow.mapSize.set(mapSize, mapSize);
+    l.shadow.map?.dispose();
+    l.shadow.map = null;
+    const half = size * 0.6;
+    const cam = l.shadow.camera;
+    cam.left = -half;
+    cam.right = half;
+    cam.top = half;
+    cam.bottom = -half;
+    cam.near = 100;
+    cam.far = 3000;
+    cam.updateProjectionMatrix();
+    l.shadow.bias = -0.0004;
+    l.shadow.normalBias = 0.6;
+    gl.shadowMap.autoUpdate = false;
+    const redraw = () => {
+      gl.shadowMap.needsUpdate = true;
+      invalidate();
+    };
+    redraw();
+    return onPbrLoaded(redraw);
+  }, [size, gl, invalidate, mapSize]);
+  return (
+    <directionalLight
+      ref={light}
+      position={hero ? SUN_HERO : SUN_EXPLORE}
+      intensity={night ? 0.35 : hero ? 2.4 : 2.2}
+      color={night ? '#9DB2D6' : '#FFE6C4'}
+      castShadow={mapSize > 0}
+    />
+  );
+}
+
 export default function CityScene(props: CitySceneProps) {
   const { city, meta, depth, depthVersion, barrier, rain, peakCm, reducedMotion, zoomRef } = props;
-  const { variant = 'explore', label = 'น้ำลึกสุด' } = props;
+  const { variant = 'explore', label = 'น้ำลึกสุด', night = false } = props;
   const hero = variant === 'hero';
   const animating = (rain > 0 || hero) && !reducedMotion;
+  const [ceiling] = useState(initialQuality);
+  const [quality, setQuality] = useState<Quality>(ceiling);
+  const tier = TIERS[quality];
+  const onQuality = useCallback((q: Quality) => setQuality(q), []);
+  const bg = night ? NIGHT_SKY : SKY;
   const low = toV([city.lowSpot.x, city.lowSpot.y]);
 
   return (
     <Canvas
       frameloop={animating ? 'always' : 'demand'}
-      dpr={[1, 1.5]}
-      camera={{ position: [620, 760, 880], fov: 40, near: 10, far: 6000 }}
+      dpr={[1, tier.dpr]}
+      camera={{ position: [620, 760, 880], fov: 40, near: 5, far: 6000 }}
       gl={{ antialias: true }}
+      shadows="soft"
       aria-hidden="true"
       style={hero ? { pointerEvents: 'none' } : undefined}
     >
-      <color attach="background" args={[SKY]} />
-      <fog attach="fog" args={hero ? [SKY, 1500, 3400] : [SKY, 1600, 3200]} />
-      {hero ? (
-        <>
-          <hemisphereLight args={['#FFF3E2', '#1B2C29', 1.15]} />
-          <directionalLight position={[-500, 800, 400]} intensity={2} color="#FFE3BD" />
-        </>
-      ) : (
-        <>
-          <hemisphereLight args={['#E6F1EC', '#0E1F1D', 1.1]} />
-          <directionalLight position={[400, 900, 300]} intensity={1.6} />
-        </>
-      )}
+      <color attach="background" args={[bg]} />
+      {/* Heavier rain = thicker haze: the far edge of the city fades sooner. */}
+      <fog attach="fog" args={hero ? [bg, 1500, 3400] : [bg, 1500 - rain * 500, 3300 - rain * 900]} />
+      <Sky hero={hero} night={night} />
+      <hemisphereLight
+        args={night ? ['#33465E', '#0A1214', 0.35] : hero ? ['#FFF3E2', '#1B2C29', 0.9] : ['#E6F1EC', '#0E1F1D', 0.85]}
+      />
+      <Sun size={city.sizeM} hero={hero} night={night} mapSize={tier.shadow} />
+      <Effects ao={tier.ao && !hero} bloom={night && quality !== 'low'} />
+      {animating && <QualityMonitor quality={quality} ceiling={ceiling} onChange={onQuality} />}
       <Ground city={city} />
-      <Buildings city={city} hero={hero} />
-      <Water meta={meta} depth={depth} depthVersion={depthVersion} />
+      <Buildings city={city} hero={hero} night={night} details={tier.details && !hero} />
+      <StreetLife city={city} meta={meta} depth={depth} depthVersion={depthVersion} night={night} />
+      <Water
+        meta={meta}
+        depth={depth}
+        depthVersion={depthVersion}
+        rain={rain}
+        reducedMotion={reducedMotion}
+        hero={hero}
+        night={night}
+      />
       {barrier && <Barrier line={city.barrier} />}
       {animating && rain > 0 && <Rain intensity={rain} size={city.sizeM} />}
+      {!hero && <Landmarks city={city} />}
       <Html position={[low.x, 70, low.z]} center zIndexRange={[5, 0]}>
         <div className="pointer-events-none flex flex-col items-center">
           <span
@@ -393,7 +889,7 @@ export default function CityScene(props: CitySceneProps) {
           <OrbitControls
             makeDefault
             enableDamping
-            minDistance={250}
+            minDistance={120}
             maxDistance={2200}
             minPolarAngle={0.35}
             maxPolarAngle={1.25}

@@ -1,5 +1,7 @@
 import * as THREE from 'three';
 import type { CityData } from '../_lib/model';
+import { pbr } from './pbr';
+import { buildingTester } from './streets';
 
 // Procedural Bangkok buildings: each OSM footprint gets a style (shophouse row, house, condo,
 // glass tower, temple…) and is built from simple rules — a ground floor band, upper floors,
@@ -108,9 +110,12 @@ export function styleOf(b: Building, i: number): Style {
   const r = rand(i, 1);
   switch (b.u) {
     case 'temple':
-      return 'temple';
+      // Only the main halls get tiered roofs; monks' quarters and small shrines read as houses.
+      return area >= 180 ? 'temple' : b.h <= 10 ? 'house' : 'generic';
     case 'home':
       return b.h <= 10 ? 'house' : b.h >= 24 ? 'condo' : 'shophouse';
+    case 'flat':
+      return b.h < 8 ? 'shophouse' : 'condo';
     case 'shop':
       return b.h > 18 || area > 2500 ? 'glass' : 'shophouse';
     case 'office':
@@ -224,10 +229,12 @@ function walls(
   base: number,
   color: THREE.Color,
   shade: (y: number) => number,
+  opts: { floorH?: number; bayTint?: (bay: number, c: THREE.Color) => void } = {},
 ) {
   const cell = CELL_M[mat];
   const tu = cell.u * 8;
-  const tv = cell.v * cell.rows;
+  // With a known storey height one texture row = one real floor, so a 5-storey block shows 5 rows.
+  const tv = (opts.floorH ?? cell.v) * cell.rows;
   const normal = new THREE.Vector3();
   const c0 = color.clone().multiplyScalar(shade(y0));
   const c1 = color.clone().multiplyScalar(shade(y1));
@@ -247,15 +254,46 @@ function walls(
     run += bays * cell.u;
     const v0 = (y0 - base) / tv;
     const v1 = (y1 - base) / tv;
-    out.quad(
-      mat,
-      { p: v3(ax, ay, y0), u: u0, v: v0, c: c0 },
-      { p: v3(bx, by, y0), u: u1, v: v0, c: c0 },
-      { p: v3(bx, by, y1), u: u1, v: v1, c: c1 },
-      { p: v3(ax, ay, y1), u: u0, v: v1, c: c1 },
-      normal,
-    );
+    if (!opts.bayTint) {
+      out.quad(
+        mat,
+        { p: v3(ax, ay, y0), u: u0, v: v0, c: c0 },
+        { p: v3(bx, by, y0), u: u1, v: v0, c: c0 },
+        { p: v3(bx, by, y1), u: u1, v: v1, c: c1 },
+        { p: v3(ax, ay, y1), u: u0, v: v1, c: c1 },
+        normal,
+      );
+      continue;
+    }
+    // One quad per bay so each shophouse unit can carry its own paint.
+    for (let k = 0; k < bays; k++) {
+      const t0 = k / bays;
+      const t1 = (k + 1) / bays;
+      const pa = [ax + (bx - ax) * t0, ay + (by - ay) * t0] as const;
+      const pb = [ax + (bx - ax) * t1, ay + (by - ay) * t1] as const;
+      const ua = u0 + (u1 - u0) * t0;
+      const ub = u0 + (u1 - u0) * t1;
+      const tint = new THREE.Color().copy(color);
+      opts.bayTint(Math.round((u0 * tu) / cell.u) + k, tint);
+      const d0 = tint.clone().multiplyScalar(shade(y0));
+      const d1 = tint.clone().multiplyScalar(shade(y1));
+      out.quad(
+        mat,
+        { p: v3(pa[0], pa[1], y0), u: ua, v: v0, c: d0 },
+        { p: v3(pb[0], pb[1], y0), u: ub, v: v0, c: d0 },
+        { p: v3(pb[0], pb[1], y1), u: ub, v: v1, c: d1 },
+        { p: v3(pa[0], pa[1], y1), u: ua, v: v1, c: d1 },
+        normal,
+      );
+    }
   }
+}
+
+/** Storey height from the source's floor count, when it is plausible (2.6–5 m). */
+function storey(height: number, floors: number | undefined) {
+  if (!floors || floors < 1) return undefined;
+  const fh = height / floors;
+  return fh >= 2.6 && fh <= 5 ? fh : undefined;
 }
 
 /** Flat roof (or a cap under a pitched roof) at height y. */
@@ -336,9 +374,100 @@ export interface RoofItem {
   c: THREE.Color;
 }
 
+const AWNINGS = ['#2F6FA8', '#3E8E5A', '#C8352B', '#D9662B', '#9EA2A5', '#E9E5DA', '#2F6FA8'].map(
+  (c) => new THREE.Color(c),
+);
+const AC = new THREE.Color('#DAD8D1');
+const RAIL = [new THREE.Color('#CFCCC4'), new THREE.Color('#3B4A55'), new THREE.Color('#E4E1DA')];
+/** Close-up detail is capped so a dense place stays within budget. */
+const MAX_DETAILS = 30000;
+
+function detailBox(x: number, y: number, h: number, ang: number, tilt: number, s: [number, number, number]) {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(tilt, ang, 0, 'YXZ'));
+  return new THREE.Matrix4().compose(new THREE.Vector3(x, h, -y), q, new THREE.Vector3(...s));
+}
+
+/**
+ * Facade detail for close-up views: canvas awnings over shop fronts, AC condensers hung on the
+ * walls, and balconies with railings on condos. Only walls that face open ground get any, so
+ * shophouse party walls stay bare.
+ */
+function facadeDetails(
+  out: RoofItem[],
+  p: Pt[],
+  ccw: boolean,
+  style: Style,
+  h: number,
+  floorH: number,
+  i: number,
+  wallColor: THREE.Color,
+  open: (x: number, y: number) => boolean,
+) {
+  if (style !== 'shophouse' && style !== 'condo' && style !== 'generic') return;
+  const r = (k: number, salt: number) => rand(i * 7919 + k, salt);
+  const slab = wallColor.clone().lerp(new THREE.Color('#FFFFFF'), 0.35);
+  for (let e = 0; e < p.length; e++) {
+    const a = p[e] as Pt;
+    const b = p[(e + 1) % p.length] as Pt;
+    const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (len < 3) continue;
+    const dx = (b[0] - a[0]) / len;
+    const dy = (b[1] - a[1]) / len;
+    const nx = ccw ? dy : -dy;
+    const ny = ccw ? -dx : dx;
+    if (!open((a[0] + b[0]) / 2 + nx * 1.5, (a[1] + b[1]) / 2 + ny * 1.5)) continue;
+    const ang = Math.atan2(dy, dx);
+    // Local +z of a yawed box points along (dy, -dx); tilt so the outer edge droops.
+    const droop = ccw ? 0.3 : -0.3;
+    const along = (t: number, out_: number) => [a[0] + dx * t + nx * out_, a[1] + dy * t + ny * out_] as const;
+
+    if (style === 'shophouse') {
+      const bays = Math.max(1, Math.round(len / 4));
+      const bw = len / bays;
+      for (let k = 0; k < bays; k++) {
+        const t = (k + 0.5) * bw;
+        if (r(e * 97 + k, 1) < 0.75) {
+          const [x, y] = along(t, 0.6);
+          const c = AWNINGS[Math.floor(r(e * 97 + k, 2) * AWNINGS.length)] as THREE.Color;
+          out.push({ m: detailBox(x, y, 3.25, ang, droop, [bw - 0.3, 0.08, 1.3]), c });
+        }
+        for (let f = 0; GROUND_FLOOR + (f + 1) * floorH <= h + 0.1; f++) {
+          if (r(e * 97 + k, 10 + f) > 0.22) continue;
+          const [x, y] = along(t + (r(e * 97 + k, 30 + f) - 0.5) * (bw - 1.2), 0.22);
+          out.push({ m: detailBox(x, y, GROUND_FLOOR + f * floorH + 0.6, ang, 0, [0.85, 0.55, 0.36]), c: AC });
+        }
+      }
+      continue;
+    }
+
+    const bays = Math.max(1, Math.round(len / 3.5));
+    const floors = Math.floor(h / floorH);
+    for (let f = 1; f < floors; f++) {
+      const y0 = f * floorH;
+      if (style === 'condo') {
+        const [x, y] = along(len / 2, 0.55);
+        out.push({ m: detailBox(x, y, y0, ang, 0, [len - 0.4, 0.15, 1.1]), c: slab });
+        const [rx, ry] = along(len / 2, 1.07);
+        out.push({
+          m: detailBox(rx, ry, y0 + 0.5, ang, 0, [len - 0.4, 0.9, 0.05]),
+          c: RAIL[i % RAIL.length] as THREE.Color,
+        });
+      }
+      for (let k = 0; k < bays; k++) {
+        if (r(e * 97 + k, 50 + f) > (style === 'condo' ? 0.1 : 0.07)) continue;
+        const [x, y] = along((k + 0.3 + r(e * 97 + k, 70 + f) * 0.4) * (len / bays), style === 'condo' ? 0.8 : 0.22);
+        out.push({ m: detailBox(x, y, y0 + 0.4, ang, 0, [0.85, 0.55, 0.36]), c: AC });
+      }
+    }
+  }
+}
+
 export function buildBuildings(city: CityData) {
   const out = new Batches();
   const clutter: RoofItem[] = [];
+  const details: RoofItem[] = [];
+  const onBuilding = buildingTester(city);
+  const open = (x: number, y: number) => !onBuilding(x, y);
   const color = new THREE.Color();
   const roofColor = new THREE.Color();
   const tmp = new THREE.Color();
@@ -383,8 +512,24 @@ export function buildBuildings(city: CityData) {
     if (style === 'shophouse' && h > GROUND_FLOOR + 1) {
       // Shop front: lighter so the sign boards keep their colours.
       tmp.copy(color).lerp(white, 0.55);
-      walls(out, 'shopGround', p, ccw, 0, GROUND_FLOOR, 0, tmp, () => 1);
-      walls(out, 'shopUpper', p, ccw, GROUND_FLOOR, h, GROUND_FLOOR, color, shade);
+      walls(out, 'shopGround', p, ccw, 0, GROUND_FLOOR, 0, tmp, () => 1, {
+        // Every unit's sign board and shutter takes a different cast, so a row never repeats.
+        bayTint: (bay, c) => {
+          c.offsetHSL(rand(i * 131 + bay, 10) - 0.5, (rand(i * 131 + bay, 11) - 0.3) * 0.25, 0);
+        },
+      });
+      const upper = storey(h - GROUND_FLOOR, b.f ? b.f - 1 : undefined);
+      facadeDetails(details, p, ccw, style, h, upper ?? CELL_M.shopUpper.v, i, color, open);
+      const palette = PALETTE.shophouse;
+      walls(out, 'shopUpper', p, ccw, GROUND_FLOOR, h, GROUND_FLOOR, color, shade, {
+        floorH: upper,
+        // Each 4 m unit painted by its own owner: mostly the row's colour, sometimes another.
+        bayTint: (bay, c) => {
+          const r = rand(i * 131 + bay, 7);
+          if (r < 0.35) pickColor(palette, rand(i * 131 + bay, 8), c);
+          c.multiplyScalar(0.9 + rand(i * 131 + bay, 9) * 0.16);
+        },
+      });
     } else {
       const mat: Mat =
         style === 'condo'
@@ -398,7 +543,9 @@ export function buildBuildings(city: CityData) {
                 : style === 'temple'
                   ? 'templeWall'
                   : 'generic';
-      walls(out, mat, p, ccw, 0, h, 0, color, shade);
+      const floorH = mat === 'glass' ? undefined : storey(h, b.f);
+      walls(out, mat, p, ccw, 0, h, 0, color, shade, { floorH });
+      facadeDetails(details, p, ccw, style, h, floorH ?? CELL_M[mat].v, i, color, open);
     }
     pickColor(FLAT_ROOFS, rand(i, 5), roofColor);
     flatRoof(out, 'roofFlat', p, h, roofColor);
@@ -428,7 +575,10 @@ export function buildBuildings(city: CityData) {
     }
   });
 
-  return { geometry: out.geometry(), clutter };
+  // Keep an even spread when over budget rather than only the first buildings.
+  const k = details.length / MAX_DETAILS;
+  const kept = k <= 1 ? details : Array.from({ length: MAX_DETAILS }, (_, j) => details[Math.floor(j * k)] as RoofItem);
+  return { geometry: out.geometry(), clutter, details: kept };
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -511,8 +661,16 @@ const painters: Partial<Record<Mat, () => { map: THREE.Texture; glow: THREE.Text
       for (let k = 0; k < 8; k++) {
         const x = k * c;
         // Sign band along the top of the bay.
-        ctx.fillStyle = signs[Math.floor(rnd() * signs.length)] as string;
+        const sign = signs[Math.floor(rnd() * signs.length)] as string;
+        ctx.fillStyle = sign;
         ctx.fillRect(x + 2, 4, c - 4, 14);
+        // About half the signs are lightboxes that glow after dark.
+        if (rnd() < 0.5) {
+          glow.globalAlpha = 0.55;
+          glow.fillStyle = sign;
+          glow.fillRect(x + 2, 4, c - 4, 14);
+          glow.globalAlpha = 1;
+        }
         ctx.fillStyle = 'rgba(255,255,255,0.75)';
         ctx.fillRect(x + 10, 9, (c - 20) * (0.4 + rnd() * 0.5), 4);
         if (rnd() < 0.55) {
@@ -683,6 +841,29 @@ export function buildingMaterials(glowStrength: number) {
       emissiveIntensity: t ? glowStrength : 0,
       roughness: m === 'glass' ? 0.35 : m === 'tile' ? 0.7 : 0.85,
       metalness: m === 'glass' ? 0.2 : 0,
+      ...surfaceDetail(m),
     });
   });
+}
+
+/**
+ * Photo-scanned bump and wear per material. UVs here are in texture-sheet units (see CELL_M), so
+ * `repeat` = sheet size in metres / size the photo covers in metres.
+ */
+function surfaceDetail(m: Mat): Partial<THREE.MeshStandardMaterialParameters> {
+  switch (m) {
+    case 'tile': // sheet 8 m; the tile photo covers ~3 m, channels running down the slope
+      return { normalMap: pbr('roof-tiles', 'normal', 8 / 3), normalScale: new THREE.Vector2(1.2, 1.2) };
+    case 'industry': // sheet 32 m; ~2.5 m of corrugated sheet per photo, ribs vertical
+      return { normalMap: pbr('corrugated', 'normal', 32 / 2.5), metalness: 0.25, roughness: 0.6 };
+    case 'roofFlat': // sheet 16 m; weathered concrete slab
+      return {
+        normalMap: pbr('concrete', 'normal', 16 / 3),
+        roughnessMap: pbr('concrete', 'rough', 16 / 3),
+        normalScale: new THREE.Vector2(0.8, 0.8),
+        roughness: 1,
+      };
+    default:
+      return {};
+  }
 }

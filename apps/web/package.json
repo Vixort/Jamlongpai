@@ -14,7 +14,9 @@
     "@jamlongpai/ui": "workspace:*",
     "@react-three/drei": "10.0.6",
     "@react-three/fiber": "9.1.2",
+    "@react-three/postprocessing": "3.0.4",
     "next": "^16.4.6",
+    "postprocessing": "6.37.2",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "three": "0.175.0"

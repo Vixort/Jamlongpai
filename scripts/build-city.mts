@@ -1,5 +1,8 @@
 /**
- * Builds the prebuilt city model for each curated place from OpenStreetMap.
+ * Builds the prebuilt city model for each curated place.
+ *
+ * Buildings come from GISTDA's national building footprints (real heights, storeys and use) when
+ * GISTDA_API_KEY is set in .env.local; otherwise from OpenStreetMap. Everything else is OSM.
  *
  *   pnpm build:city                 # every place with a `model`
  *   pnpm build:city pathumwan-siam  # one place
@@ -16,6 +19,13 @@ import { join } from 'node:path';
 import { type FeaturedPlace, featuredPlaces } from '../apps/web/app/hazards';
 
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
+const GISTDA = 'https://api-gateway.gistda.or.th/api/2.0/resources/features/thailand-buildings-footprint/items';
+const UA = 'jamlongpai-city-builder/0.1';
+try {
+  process.loadEnvFile(join(import.meta.dirname, '..', '.env.local'));
+} catch {
+  // no .env.local: fall back to OSM buildings
+}
 const CELL = 10; // terrain cell size, metres
 const OUT_DIR = join(import.meta.dirname, '..', 'apps', 'web', 'public', 'places');
 
@@ -103,14 +113,14 @@ const DEFAULT_HEIGHT: Record<string, number> = {
 };
 
 /** Rough use of a building, for colouring the 3D city. */
-type Use = 'home' | 'shop' | 'office' | 'civic' | 'temple' | 'industry' | 'other';
+type Use = 'home' | 'flat' | 'shop' | 'office' | 'civic' | 'temple' | 'industry' | 'other';
 const USE: Record<string, Use> = {
   house: 'home',
   detached: 'home',
   residential: 'home',
-  apartments: 'home',
+  apartments: 'flat',
   terrace: 'home',
-  dormitory: 'home',
+  dormitory: 'flat',
   commercial: 'shop',
   retail: 'shop',
   supermarket: 'shop',
@@ -150,6 +160,54 @@ function buildingHeight(t: Tags): number {
   return DEFAULT_HEIGHT[t.building ?? ''] ?? 8;
 }
 
+/** GISTDA `BL_USE` code → use. 1xxx housing, 2xxx/4xxx business, 3xxx industry, 6xxx public. */
+function gistdaUse(code: number | null): Use {
+  if (!code) return 'other';
+  if (code === 1100 || code === 1300) return 'flat';
+  if (code < 2000) return 'home';
+  if (code === 2100 || code === 2220 || code === 2300 || code === 4110) return 'office';
+  if (code < 3000) return 'shop';
+  if (code < 4000) return 'industry';
+  if (code < 5000) return 'shop';
+  if (code >= 6200 && code < 6300) return 'temple';
+  if (code >= 6000 && code < 7000) return 'civic';
+  return 'other';
+}
+
+type GistdaProps = {
+  BL_HEIGHT: number | null;
+  BL_NSTOREY: number | null;
+  BL_USE: number | null;
+  BL_NAME: string | null;
+};
+type GistdaFeature = {
+  geometry: { type: 'Polygon'; coordinates: number[][][] } | { type: 'MultiPolygon'; coordinates: number[][][][] };
+  properties: GistdaProps;
+};
+
+/** Every GISTDA building footprint in a lon/lat box, 1000 per page. */
+async function gistdaBuildings(key: string, w: number, s: number, e: number, n: number): Promise<GistdaFeature[]> {
+  const out: GistdaFeature[] = [];
+  const limit = 1000;
+  for (let offset = 0; ; offset += limit) {
+    const url = `${GISTDA}?bbox=${[w, s, e, n].map((v) => v.toFixed(6)).join(',')}&limit=${limit}&offset=${offset}`;
+    let page: { features?: GistdaFeature[]; numberMatched?: number } | null = null;
+    for (let attempt = 1; attempt <= 3 && !page; attempt++) {
+      const res = await fetch(url, { headers: { 'API-Key': key, accept: 'application/json', 'user-agent': UA } });
+      if (res.ok) page = await res.json();
+      else {
+        console.warn(`  gistda ${res.status}, retry ${attempt}/3`);
+        await new Promise((r) => setTimeout(r, 3000 * attempt));
+      }
+    }
+    if (!page) throw new Error('GISTDA failed');
+    const got = page.features ?? [];
+    out.push(...got);
+    console.log(`  gistda ${out.length}/${page.numberMatched ?? '?'}`);
+    if (got.length < limit) return out;
+  }
+}
+
 const ROAD_WIDTH: Record<string, number> = {
   motorway: 22,
   trunk: 20,
@@ -179,12 +237,10 @@ function roadLevel(t: Record<string, string>): number {
   return 0;
 }
 
-async function overpass(bbox: string): Promise<OsmEl[]> {
+async function overpass(bbox: string, osmBuildings: boolean): Promise<OsmEl[]> {
   const q = `[out:json][timeout:90];
 (
-  way["building"](${bbox});
-  relation["building"](${bbox});
-  way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|service|living_street)$"](${bbox});
+${osmBuildings ? `  way["building"](${bbox});\n  relation["building"](${bbox});\n` : ''}  way["highway"~"^(motorway|trunk|primary|secondary|tertiary|residential|unclassified|service|living_street)$"](${bbox});
   way["waterway"~"^(canal|river|drain)$"](${bbox});
   way["natural"="water"](${bbox});
   way["leisure"~"^(park|garden|pitch|playground)$"](${bbox});
@@ -192,6 +248,9 @@ async function overpass(bbox: string): Promise<OsmEl[]> {
   way["natural"~"^(wood|scrub)$"](${bbox});
   nwr["amenity"~"^(hospital|school)$"](${bbox});
   nwr["railway"="station"](${bbox});
+  way["railway"~"^(rail|light_rail|subway|monorail)$"](${bbox});
+  way["landuse"~"^(construction|brownfield)$"](${bbox});
+  node["highway"="bus_stop"](${bbox});
 );
 out geom;`;
   for (let attempt = 1; attempt <= 3; attempt++) {
@@ -200,7 +259,7 @@ out geom;`;
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
         accept: 'application/json',
-        'user-agent': 'jamlongpai-city-builder/0.1',
+        'user-agent': UA,
       },
       body: `data=${encodeURIComponent(q)}`,
     });
@@ -209,6 +268,41 @@ out geom;`;
     await new Promise((r) => setTimeout(r, 5000 * attempt));
   }
   throw new Error('Overpass failed');
+}
+
+function ringArea(p: Pt[]) {
+  let a = 0;
+  for (let i = 0; i < p.length; i++) {
+    const [x0, y0] = p[i] as Pt;
+    const [x1, y1] = p[(i + 1) % p.length] as Pt;
+    a += x0 * y1 - x1 * y0;
+  }
+  return Math.abs(a / 2);
+}
+
+/** Tidy a GISTDA name: drop stray dots, repeated words and placeholders like "ที่พักอาศัย". */
+function cleanName(raw: string | null) {
+  const words = (raw ?? '')
+    .replace(/[.\s]+$/u, '')
+    .trim()
+    .split(/\s+/);
+  const n = words.filter((w, i) => w !== words[i - 1]).join(' ');
+  return /^(ที่พักอาศัย|บ้าน|อาคาร|ตึก|-)?$/u.test(n) ? undefined : n;
+}
+
+function kindOf(code: number | null) {
+  return code && code >= 6530 && code < 6540 ? ('hospital' as const) : null;
+}
+
+/** Biggest named buildings first, one label per name, none closer than 140 m to another. At most 14. */
+function pickLandmarks(named: { n: string; x: number; y: number; h: number; a: number; u: Use }[]) {
+  const out: { n: string; x: number; y: number; h: number; u: Use }[] = [];
+  for (const b of [...named].sort((p, q) => q.a - p.a)) {
+    if (out.length >= 14) break;
+    if (out.some((o) => o.n === b.n || Math.hypot(o.x - b.x, o.y - b.y) < 140)) continue;
+    out.push({ n: b.n, x: round(b.x), y: round(b.y), h: b.h, u: b.u });
+  }
+  return out;
 }
 
 function centroid(pts: Pt[]): Pt {
@@ -253,14 +347,22 @@ async function buildPlace(place: FeaturedPlace) {
   const proj = projector(c);
   const inside = ([x, y]: Pt) => Math.abs(x) <= half && Math.abs(y) <= half;
 
-  console.log(`${place.slug}: fetching ${bbox}`);
-  const els = await overpass(bbox);
+  const key = process.env.GISTDA_API_KEY;
+  console.log(`${place.slug}: fetching ${bbox}${key ? ' (buildings from GISTDA)' : ''}`);
+  const els = await overpass(bbox, !key);
 
-  const buildings: { p: Pt[]; h: number; u: Use }[] = [];
+  const buildings: { p: Pt[]; h: number; u: Use; f?: number }[] = [];
   const green: { p: Pt[] }[] = [];
   const roads: { c: Pt[]; w: number; k: string; n?: string; o?: 1; e?: number }[] = [];
   const water: { p?: Pt[]; c?: Pt[]; w?: number }[] = [];
   const pois: { kind: 'hospital' | 'school' | 'station'; x: number; y: number; name?: string }[] = [];
+  /** Rail lines; e = deck height (m), 0 = at grade. Tunnels are left out. */
+  const rail: { c: Pt[]; e: number }[] = [];
+  /** Construction sites, fenced with corrugated hoarding. */
+  const sites: { p: Pt[] }[] = [];
+  const stops: Pt[] = [];
+  /** Named buildings worth a label when zoomed in: big ones, or temples and hospitals of any size. */
+  const named: { n: string; x: number; y: number; h: number; a: number; u: Use }[] = [];
 
   for (const el of els) {
     const t = el.tags ?? {};
@@ -275,7 +377,27 @@ async function buildPlace(place: FeaturedPlace) {
       const at: Pt | null = el.type === 'node' ? proj(el) : rings[0] ? centroid(rings[0]) : null;
       if (at && inside(at)) pois.push({ kind, x: at[0], y: at[1], name });
     }
+    if (t.highway === 'bus_stop' && el.type === 'node') {
+      const at = proj(el);
+      if (inside(at)) stops.push(at);
+      continue;
+    }
+    if (t.railway && t.railway !== 'station' && rings[0]) {
+      const layer = Number(t.layer);
+      if (t.tunnel === 'yes' || layer < 0) continue;
+      const raised = (t.bridge && t.bridge !== 'no') || layer > 0;
+      const line = simplify(rings[0], 1);
+      // BTS viaducts sit ~13 m up; Siam's interchange stacks a second deck above.
+      if (line.some(inside)) rail.push({ c: line, e: raised ? 4.5 + Math.max(2, layer || 2) * 4.5 : 0 });
+      continue;
+    }
+    if ((t.landuse === 'construction' || t.landuse === 'brownfield') && rings[0]) {
+      const p = simplifyRing(rings[0], 1);
+      if (p.length >= 3 && p.some(inside)) sites.push({ p });
+      continue;
+    }
     if (t.building) {
+      if (key) continue; // GISTDA supplies the buildings
       for (const ring of rings) {
         const p = simplifyRing(ring, 0.6);
         if (p.length < 3 || !p.some(inside)) continue;
@@ -303,6 +425,45 @@ async function buildPlace(place: FeaturedPlace) {
       const line = simplify(rings[0], 1);
       if (line.some(inside)) water.push({ c: line, w: t.waterway === 'river' ? 30 : t.waterway === 'canal' ? 12 : 4 });
     }
+  }
+
+  const sources = ['© OpenStreetMap contributors (ODbL)'];
+  if (key) {
+    const feats = await gistdaBuildings(key, c.lon - dLon, c.lat - dLat, c.lon + dLon, c.lat + dLat);
+    for (const ft of feats) {
+      const pr = ft.properties;
+      const polys = ft.geometry.type === 'Polygon' ? [ft.geometry.coordinates] : ft.geometry.coordinates;
+      const floors = pr.BL_NSTOREY && pr.BL_NSTOREY > 0 ? pr.BL_NSTOREY : undefined;
+      const h = pr.BL_HEIGHT && pr.BL_HEIGHT > 1 ? round(pr.BL_HEIGHT) : floors ? round(floors * 3.2) : 6;
+      const u = gistdaUse(pr.BL_USE);
+      for (const poly of polys) {
+        const outer = poly[0];
+        if (!outer) continue;
+        const p = simplifyRing(
+          outer.map(([lon, lat]) => proj({ lat: lat as number, lon: lon as number })),
+          0.6,
+        );
+        if (p.length < 3 || !p.some(inside)) continue;
+        buildings.push({ p, h, u, ...(floors ? { f: floors } : {}) });
+        const name = cleanName(pr.BL_NAME);
+        const a = ringArea(p);
+        if (name && name.length > 2 && (a > 1500 || u === 'temple' || kindOf(pr.BL_USE) === 'hospital')) {
+          const at = centroid(p);
+          if (inside(at)) named.push({ n: name, x: at[0], y: at[1], h, a, u });
+        }
+      }
+      // Hospitals that OSM lacks become landmarks too (school names in GISTDA are too noisy).
+      const kind = kindOf(pr.BL_USE);
+      const ring = polys[0]?.[0];
+      if (kind && pr.BL_NAME && ring) {
+        const at = centroid(ring.map(([lon, lat]) => proj({ lat: lat as number, lon: lon as number })));
+        const near = pois.some(
+          (q) => q.kind === kind && (q.name === pr.BL_NAME || Math.hypot(q.x - at[0], q.y - at[1]) < 150),
+        );
+        if (inside(at) && !near) pois.push({ kind, x: at[0], y: at[1], name: pr.BL_NAME });
+      }
+    }
+    sources.push('อาคาร: GISTDA');
   }
 
   // Main named roads, longest first: used for the "how deep on each road" bars.
@@ -358,7 +519,8 @@ async function buildPlace(place: FeaturedPlace) {
   await mkdir(dir_, { recursive: true });
   const city = {
     slug: place.slug,
-    attribution: '© OpenStreetMap contributors (ODbL)',
+    attribution: sources.join(' · '),
+    landmarks: pickLandmarks(named),
     center: c,
     sizeM: m.sizeM,
     lowSpot: { name: m.lowSpot.name, x: low[0], y: low[1] },
@@ -369,15 +531,18 @@ async function buildPlace(place: FeaturedPlace) {
     water,
     pois,
     zones,
+    rail,
+    sites,
+    stops,
   };
   await writeFile(join(dir_, 'city.json'), JSON.stringify(city));
   await writeFile(join(dir_, 'terrain.bin'), Buffer.from(elev.buffer));
   await writeFile(
     join(dir_, 'meta.json'),
-    `${JSON.stringify({ width: n, height: n, cellSize: CELL, origin: [-half, -half], terrain: 'synthetic-basin', builtAt: new Date().toISOString().slice(0, 10) }, null, 2)}\n`,
+    `${JSON.stringify({ width: n, height: n, cellSize: CELL, origin: [-half, -half], terrain: 'synthetic-basin', buildings: key ? 'gistda' : 'osm', builtAt: new Date().toISOString().slice(0, 10) }, null, 2)}\n`,
   );
   console.log(
-    `  ${buildings.length} buildings, ${roads.length} roads, ${water.length} water, ${pois.length} pois, zones: ${zones.map((z) => z.name).join(' / ')}`,
+    `  ${buildings.length} buildings, ${roads.length} roads, ${water.length} water, ${pois.length} pois, ${rail.length} rail, ${sites.length} sites, ${stops.length} stops, zones: ${zones.map((z) => z.name).join(' / ')}`,
   );
 }
 
