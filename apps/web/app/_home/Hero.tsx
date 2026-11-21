@@ -1,13 +1,11 @@
 'use client';
 
-import { depthAtLowSpot, FloodSandbox, type RainScenario } from '@jamlongpai/sim-core';
 import dynamic from 'next/dynamic';
 import { type ReactNode, useEffect, useMemo, useRef, useState } from 'react';
 import { type LoadedPlace, loadPlace, statusOf } from '../simulate/_lib/model';
+import { HERO_PLACE, type HeroFlood, heroDepthAt, loadHeroFlood } from './heroFlood';
 
 const CityScene = dynamic(() => import('../simulate/_components/CityScene'), { ssr: false });
-
-const PLACE = 'dindaeng-ratchathewi';
 
 function useReducedMotion() {
   const [reduced, setReduced] = useState(false);
@@ -21,15 +19,6 @@ function useReducedMotion() {
   return reduced;
 }
 
-/** Same knobs as the simulate page's defaults, minus the canal, so "drains take 60" holds. */
-const scenario = (rain: number): RainScenario => ({
-  rainMmH: rain,
-  durationH: 3,
-  drainMmH: 60,
-  canalPct: 0,
-  barrier: false,
-});
-
 const PERIOD = 14;
 const autoRain = (t: number) => 20 + 120 * (0.5 - 0.5 * Math.cos((2 * Math.PI * t) / PERIOD));
 const dot = { ok: '#7FD69A', warn: '#FFB547', alert: '#FF7A59' } as const;
@@ -38,6 +27,7 @@ export function Hero({ header, places }: { header: ReactNode; places: ReactNode 
   const [t, setT] = useState(5);
   const [manual, setManual] = useState<number | null>(null);
   const [place, setPlace] = useState<LoadedPlace | null>(null);
+  const [flood, setFlood] = useState<HeroFlood | null>(null);
   const reducedMotion = useReducedMotion();
   // Resume the auto rain from where it was, without restarting the timer on every tick.
   const phase = useRef(t);
@@ -45,8 +35,11 @@ export function Hero({ header, places }: { header: ReactNode; places: ReactNode 
 
   useEffect(() => {
     const ctrl = new AbortController();
-    loadPlace(PLACE, ctrl.signal)
+    loadPlace(HERO_PLACE, ctrl.signal)
       .then(setPlace)
+      .catch(() => {});
+    loadHeroFlood(ctrl.signal)
+      .then(setFlood)
       .catch(() => {});
     return () => ctrl.abort();
   }, []);
@@ -59,29 +52,13 @@ export function Hero({ header, places }: { header: ReactNode; places: ReactNode 
   }, [manual]);
 
   const rain = Math.round(manual ?? autoRain(t));
-  const s = scenario(rain);
-  const cm = Math.round(depthAtLowSpot(s, s.durationH));
+  // Blend the precomputed flood maps in 2 mm/h steps; the headline number blends exactly.
+  const qRain = Math.round(rain / 2) * 2;
+  const hero = useMemo(() => (flood ? heroDepthAt(flood, qRain) : null), [flood, qRain]);
+  const depth = hero?.depth ?? null;
+  const cm = Math.round(flood ? heroDepthAt(flood, rain).lowCm : 0);
   const excess = Math.max(0, rain - 60);
   const status = statusOf(excess, cm);
-
-  const sandbox = useMemo(() => {
-    if (!place) return null;
-    const sb = new FloodSandbox();
-    const { meta, elevation, city } = place;
-    sb.init(
-      { width: meta.width, height: meta.height, cellSize: meta.cellSize, elevation },
-      { city, origin: meta.origin, scenario: scenario(0) },
-    );
-    return sb;
-  }, [place]);
-  // Recompute the flood map in 4 mm/h steps; the headline number stays exact.
-  const qRain = Math.round(rain / 4) * 4;
-  const depth = useMemo(() => {
-    if (!sandbox) return null;
-    sandbox.setScenario(scenario(qRain));
-    sandbox.setTime(3);
-    return sandbox.getState();
-  }, [sandbox, qRain]);
   const version = useRef(0);
   // biome-ignore lint/correctness/useExhaustiveDependencies: bump once per new depth array
   const depthVersion = useMemo(() => ++version.current, [depth]);

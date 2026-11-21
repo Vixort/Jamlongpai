@@ -26,6 +26,7 @@ export function AnalysisSection({
   rain,
   drain,
   excess,
+  networkPct,
   chart,
 }: {
   city: CityData;
@@ -34,6 +35,8 @@ export function AnalysisSection({
   rain: number;
   drain: number;
   excess: number;
+  /** How full the drains and canals are, 0–100+. */
+  networkPct: number;
   chart: React.ComponentProps<typeof DepthChart>;
 }) {
   const wet = impact.wetPois.map((i) => city.pois[i]).filter((p) => p != null);
@@ -46,7 +49,9 @@ export function AnalysisSection({
           <h2 id="analysis-h" className="font-bold text-[26px] text-white md:text-[32px]">
             วิเคราะห์ผล
           </h2>
-          <p className="text-[#C9D6D1]">ผลจากการจำลอง ณ เวลาที่เลือก ใช้ตึกและถนนจริงในพื้นที่ แต่ระดับพื้นเป็นแบบจำลองอย่างง่าย</p>
+          <p className="text-[#C9D6D1]">
+            ผลจากการจำลอง ณ เวลาที่เลือก ฝนตกทั่วพื้นที่แล้วไหลไปตามพื้นจริงรอบตึกและถนน แต่ระดับพื้นยังเป็นแบบจำลองอย่างง่าย
+          </p>
         </header>
 
         <div className="grid gap-6 lg:grid-cols-[minmax(0,5fr)_minmax(0,7fr)]">
@@ -67,7 +72,7 @@ export function AnalysisSection({
               <h3 className="font-semibold text-lg text-white">น้ำมาจากไหน</h3>
               <div className="flex flex-wrap items-center gap-2 text-[15px]">
                 <span className="rounded-full bg-[#1F5A92] px-3 py-1.5">
-                  ฝน <span className="font-mono font-semibold">{rain}</span>
+                  ฝนตอนนี้ <span className="font-mono font-semibold">{Math.round(rain)}</span>
                 </span>
                 <span aria-hidden="true" className="font-bold text-xl">
                   −
@@ -84,10 +89,28 @@ export function AnalysisSection({
                   ล้น <span className="font-mono">{Math.round(excess)}</span> มม./ชม.
                 </span>
               </div>
+              <div className="flex flex-col gap-1.5">
+                <span className="flex items-baseline justify-between text-[#C9D6D1] text-sm">
+                  <span>น้ำในท่อและคลอง</span>
+                  <span className={`font-mono font-semibold ${networkPct >= 100 ? 'text-accent' : 'text-white'}`}>
+                    {Math.round(networkPct)}%
+                  </span>
+                </span>
+                <div className="h-2 overflow-hidden rounded-full bg-white/10">
+                  <div
+                    className={`h-full rounded-full ${networkPct >= 100 ? 'bg-accent' : 'bg-[#4B8CC4]'}`}
+                    style={{ width: `${Math.min(100, Math.max(0, networkPct))}%` }}
+                  />
+                </div>
+              </div>
               <p className="text-[#C9D6D1] text-sm">
-                {excess > 0
-                  ? 'น้ำส่วนที่ล้นไหลไปรวมที่ต่ำ แล้วค่อยๆ ขยายไปตามถนนรอบตึก'
-                  : 'ท่อรับน้ำฝนได้ทั้งหมด ลองเพิ่มฝนหรือเติมน้ำในคลองดู'}
+                {networkPct >= 100
+                  ? 'คลองเต็มแล้ว ท่อระบายได้ช้าลงมาก และน้ำคลองเริ่มล้นขึ้นถนน'
+                  : excess > 0
+                    ? 'ฝนตกทั่วทั้งพื้นที่ น้ำส่วนที่ท่อรับไม่ทันไหลไปตามถนนลงที่ต่ำ ยิ่งคลองเต็ม ท่อยิ่งระบายช้า'
+                    : rain > 0
+                      ? 'ท่อรับน้ำฝนได้ทัน ลองเพิ่มฝนหรือเติมน้ำในคลองดู'
+                      : 'ฝนหยุดแล้ว ท่อกำลังระบายน้ำที่ยังขังอยู่ลงคลอง'}
               </p>
             </div>
           </div>

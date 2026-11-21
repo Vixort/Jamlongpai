@@ -12,7 +12,9 @@
     "format": "biome check --write .",
     "typecheck": "turbo run typecheck",
     "test": "turbo run test",
-    "build:city": "tsx scripts/build-city.mts"
+    "build:city": "tsx scripts/build-city.mts",
+    "build:terrain": "tsx scripts/build-terrain.mts",
+    "build:hero-flood": "tsx scripts/build-hero-flood.mts"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

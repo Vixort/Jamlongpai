@@ -10,13 +10,14 @@
  * Output: apps/web/public/places/<slug>/{city.json, terrain.bin, meta.json}
  * Coordinates are metres around the place centre: x east, y north.
  *
- * Terrain is synthetic on purpose: within ~1 km of central Bangkok the ground
- * varies by less than the error of free DEMs (≈2 m), so we use flat ground,
- * roads 15 cm below plots, and a shallow basin at the place's low spot.
+ * Terrain is synthetic on purpose (see scripts/terrain.mts): within ~1 km of central Bangkok the
+ * ground varies by less than the error of free DEMs (≈2 m), so we build it from the street layout.
+ * `pnpm build:terrain` rebuilds just the ground from an existing city.json.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type FeaturedPlace, featuredPlaces } from '../apps/web/app/hazards';
+import { buildBarrier, buildTerrain } from './terrain.mts';
 
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
 const GISTDA = 'https://api-gateway.gistda.or.th/api/2.0/resources/features/thailand-buildings-footprint/items';
@@ -316,26 +317,6 @@ function centroid(pts: Pt[]): Pt {
 }
 
 /** Rasterise a polyline of width w into a cell mask. */
-function stampLine(mask: Uint8Array, n: number, half: number, line: Pt[], w: number) {
-  const r = Math.max(1, Math.round(w / 2 / CELL));
-  for (let i = 1; i < line.length; i++) {
-    const [ax, ay] = line[i - 1] as Pt;
-    const [bx, by] = line[i] as Pt;
-    const steps = Math.ceil(Math.hypot(bx - ax, by - ay) / (CELL / 2));
-    for (let s = 0; s <= steps; s++) {
-      const t = steps ? s / steps : 0;
-      const cx = Math.floor((ax + (bx - ax) * t + half) / CELL);
-      const cy = Math.floor((ay + (by - ay) * t + half) / CELL);
-      for (let dy = -r + 1; dy < r; dy++)
-        for (let dx = -r + 1; dx < r; dx++) {
-          const x = cx + dx;
-          const y = cy + dy;
-          if (x >= 0 && y >= 0 && x < n && y < n) mask[y * n + x] = 1;
-        }
-    }
-  }
-}
-
 async function buildPlace(place: FeaturedPlace) {
   const m = place.model;
   if (!m) return;
@@ -490,30 +471,11 @@ async function buildPlace(place: FeaturedPlace) {
     .slice(0, 4)
     .map(([name, e]) => ({ name, pts: e.pts }));
 
-  // Synthetic terrain.
+  // Synthetic terrain and flood barrier: see scripts/terrain.mts.
   const n = Math.round(m.sizeM / CELL);
   const low = proj(m.lowSpot);
-  const roadMask = new Uint8Array(n * n);
-  for (const r of roads) if (!r.e) stampLine(roadMask, n, half, r.c, r.w);
-  const elev = new Float32Array(n * n);
-  for (let y = 0; y < n; y++)
-    for (let x = 0; x < n; x++) {
-      const px = x * CELL + CELL / 2 - half;
-      const py = y * CELL + CELL / 2 - half;
-      const d2 = (px - low[0]) ** 2 + (py - low[1]) ** 2;
-      const basin = 0.8 * Math.exp(-d2 / (2 * 260 ** 2)); // shallow bowl, ~0.8 m deep
-      const tilt = 0.25 * (Math.hypot(px - low[0], py - low[1]) / m.sizeM); // gentle rise away from it
-      elev[y * n + x] = Math.round((1.5 - basin + tilt - (roadMask[y * n + x] ? 0.15 : 0)) * 1000) / 1000;
-    }
-
-  // A short barrier across the way out of the basin, 150 m from the low spot towards the centre.
-  const dir = Math.atan2(-low[1], -low[0]);
-  const bx = low[0] + Math.cos(dir) * 150;
-  const by = low[1] + Math.sin(dir) * 150;
-  const barrier: Pt[] = [
-    [round(bx - Math.sin(dir) * 160), round(by + Math.cos(dir) * 160)],
-    [round(bx + Math.sin(dir) * 160), round(by - Math.cos(dir) * 160)],
-  ];
+  const elev = buildTerrain({ sizeM: m.sizeM, cell: CELL, roads, lowSpot: { x: low[0], y: low[1] }, seed: place.slug });
+  const barrier = buildBarrier({ x: low[0], y: low[1] });
 
   const dir_ = join(OUT_DIR, place.slug);
   await mkdir(dir_, { recursive: true });
@@ -539,7 +501,7 @@ async function buildPlace(place: FeaturedPlace) {
   await writeFile(join(dir_, 'terrain.bin'), Buffer.from(elev.buffer));
   await writeFile(
     join(dir_, 'meta.json'),
-    `${JSON.stringify({ width: n, height: n, cellSize: CELL, origin: [-half, -half], terrain: 'synthetic-basin', buildings: key ? 'gistda' : 'osm', builtAt: new Date().toISOString().slice(0, 10) }, null, 2)}\n`,
+    `${JSON.stringify({ width: n, height: n, cellSize: CELL, origin: [-half, -half], terrain: 'synthetic-streets', buildings: key ? 'gistda' : 'osm', builtAt: new Date().toISOString().slice(0, 10) }, null, 2)}\n`,
   );
   console.log(
     `  ${buildings.length} buildings, ${roads.length} roads, ${water.length} water, ${pois.length} pois, ${rail.length} rail, ${sites.length} sites, ${stops.length} stops, zones: ${zones.map((z) => z.name).join(' / ')}`,

@@ -8,20 +8,21 @@ const H = 260;
 const PAD = { l: 44, r: 16, t: 16, b: 34 };
 
 /**
- * Depth at the low spot over time. The solid line is the current setup; the
- * dashed one is the same rain with the barrier toggled the other way.
+ * Depth at the low spot over time. The solid line is the current setup; the dashed one is the
+ * comparison run (a saved scenario, the mission's starting point, or the barrier flipped).
  */
 export function DepthChart({
   series,
   ghost,
-  barrier,
+  labels,
   duration,
   end,
   hours,
 }: {
   series: Series;
   ghost: Series;
-  barrier: boolean;
+  /** Legend for the solid line, the dashed line, and the dashed line's short tooltip name. */
+  labels: { now: string; ghost: string; ghostShort: string };
   duration: number;
   end: number;
   hours: number;
@@ -34,7 +35,7 @@ export function DepthChart({
   const x = (h: number) => PAD.l + (h / end) * (W - PAD.l - PAD.r);
   const y = (cm: number) => PAD.t + (1 - cm / top) * (H - PAD.t - PAD.b);
   const path = (s: Series) => s.map((p, i) => `${i ? 'L' : 'M'}${x(p.h).toFixed(1)},${y(p.cm).toFixed(1)}`).join('');
-  const area = `${path(series)}L${x(end)},${y(0)}L${x(0)},${y(0)}Z`;
+  const area = series.length ? `${path(series)}L${x(series[series.length - 1]?.h ?? 0)},${y(0)}L${x(0)},${y(0)}Z` : '';
   const ticks = Array.from({ length: top / 20 + 1 }, (_, i) => i * 20);
   const hourTicks = Array.from({ length: Math.floor(end) + 1 }, (_, i) => i);
 
@@ -43,21 +44,26 @@ export function DepthChart({
     if (!r) return;
     const sx = ((clientX - r.left) / r.width) * W;
     const h = Math.min(end, Math.max(0, ((sx - PAD.l) / (W - PAD.l - PAD.r)) * end));
-    setHover(Math.round((h / end) * (series.length - 1)));
+    setHover(h);
   };
-  const hp = hover == null ? null : series[hover];
-  const hg = hover == null ? null : ghost[hover];
+  // Both series step evenly from 0 h; either may still be computing and end early.
+  const nearest = (s: Series, h: number) => {
+    const step = (s[1]?.h ?? 0) - (s[0]?.h ?? 0);
+    return step > 0 ? s[Math.round(h / step)] : undefined;
+  };
+  const hp = hover == null ? null : nearest(series, hover);
+  const hg = hover == null ? null : nearest(ghost, hover);
 
   return (
     <figure className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-[#C9D6D1] text-sm">
         <span className="flex items-center gap-2">
           <span aria-hidden="true" className="h-0.5 w-6 rounded bg-[#8DBBE0]" />
-          {barrier ? 'มีคันกั้นน้ำ (ตอนนี้)' : 'ไม่มีคันกั้นน้ำ (ตอนนี้)'}
+          {labels.now}
         </span>
         <span className="flex items-center gap-2">
           <span aria-hidden="true" className="w-6 border-[#A9BDB6] border-t-2 border-dashed" />
-          {barrier ? 'ถ้าไม่มีคันกั้นน้ำ' : 'ถ้ามีคันกั้นน้ำ'}
+          {labels.ghost}
         </span>
       </div>
       <div className="relative">
@@ -72,7 +78,7 @@ export function DepthChart({
           onPointerLeave={(e) => e.pointerType === 'mouse' && setHover(null)}
         >
           <title id={titleId}>
-            กราฟความลึกน้ำที่จุดต่ำตามเวลา สูงสุด {Math.round(Math.max(...series.map((p) => p.cm)))} เซนติเมตร
+            กราฟความลึกน้ำที่จุดต่ำตามเวลา สูงสุด {Math.round(Math.max(0, ...series.map((p) => p.cm)))} เซนติเมตร
           </title>
           <rect
             x={x(0)}
@@ -137,7 +143,7 @@ export function DepthChart({
               ตอนนี้ <span className="font-mono font-semibold">{Math.round(hp.cm)}</span> ซม.
             </div>
             <div className="text-[#C9D6D1]">
-              {barrier ? 'ไม่มีคัน' : 'มีคัน'} <span className="font-mono">{Math.round(hg.cm)}</span> ซม.
+              {labels.ghostShort} <span className="font-mono">{Math.round(hg.cm)}</span> ซม.
             </div>
           </div>
         )}

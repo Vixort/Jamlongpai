@@ -1,8 +1,9 @@
 'use client';
 
+import type { FloodTool } from '@jamlongpai/sim-core';
 import { depthColor } from '@jamlongpai/ui';
-import { Environment, Html, Lightformer, OrbitControls } from '@react-three/drei';
-import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { Environment, Html, Lightformer, Line, OrbitControls } from '@react-three/drei';
+import { Canvas, type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
 import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing';
 import { ToneMappingMode } from 'postprocessing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -35,6 +36,15 @@ export interface CitySceneProps {
   label?: string;
   /** Night: lit windows, glowing shop signs and street lamps, moonlight instead of sun. */
   night?: boolean;
+  /** Called with local metres (x east, y north) when the ground is clicked (not dragged). */
+  onPick?: (x: number, y: number) => void;
+  /** CSS cursor over the scene, e.g. crosshair while placing. */
+  cursor?: string;
+  /** The point being probed, with the depth there. */
+  probe?: { x: number; y: number; cm: number } | null;
+  tools?: FloodTool[];
+  /** Walk to safety from the probe, local metres. */
+  route?: Pt[] | null;
 }
 
 export type Quality = 'high' | 'medium' | 'low';
@@ -587,6 +597,82 @@ function Barrier({ line }: { line: Pt[] }) {
   return <group>{meshes}</group>;
 }
 
+const TOOL_BADGE: Record<FloodTool['kind'], { text: string; bg: string }> = {
+  sandbag: { text: 'กระสอบทราย', bg: '#B59B6A' },
+  pump: { text: 'เครื่องสูบน้ำ', bg: '#E9B43C' },
+  clog: { text: 'ท่ออุดตัน', bg: '#C8432B' },
+};
+
+/** Sandbag blocks, pumps and clogged-drain areas placed by the user. */
+function ToolMarkers({ tools }: { tools: FloodTool[] }) {
+  return (
+    <group>
+      {tools.map((t, i) => {
+        const v = toV([t.x, t.y]);
+        const badge = TOOL_BADGE[t.kind];
+        return (
+          // biome-ignore lint/suspicious/noArrayIndexKey: tools are only appended or removed as a whole list
+          <group key={i} position={[v.x, 0, v.z]}>
+            {t.kind === 'sandbag' && (
+              <mesh position-y={0.9} castShadow>
+                <boxGeometry args={[28, 1.8, 28]} />
+                <meshStandardMaterial color="#B59B6A" roughness={1} />
+              </mesh>
+            )}
+            {t.kind === 'pump' && (
+              <mesh position-y={1.6} castShadow>
+                <boxGeometry args={[6, 3.2, 4]} />
+                <meshStandardMaterial color="#E9B43C" roughness={0.6} />
+              </mesh>
+            )}
+            {t.kind === 'clog' && (
+              <mesh rotation-x={-Math.PI / 2} position-y={0.9} renderOrder={2}>
+                <ringGeometry args={[56, 60, 48]} />
+                <meshBasicMaterial color="#C8432B" transparent opacity={0.85} depthWrite={false} />
+              </mesh>
+            )}
+            <Html position={[0, 14, 0]} center pointerEvents="none" zIndexRange={[4, 0]}>
+              <span
+                className="pointer-events-none whitespace-nowrap rounded-full px-2 py-0.5 font-semibold text-[#1A1206] text-[12px]"
+                style={{ background: badge.bg }}
+              >
+                {badge.text}
+              </span>
+            </Html>
+          </group>
+        );
+      })}
+    </group>
+  );
+}
+
+/** The probe pin and the walk to safety from it. */
+function ProbeMarker({ probe, route }: { probe: { x: number; y: number; cm: number }; route?: Pt[] | null }) {
+  const v = toV([probe.x, probe.y]);
+  const pts = useMemo(() => (route && route.length > 1 ? route.map((p) => toV(p, 2.5)) : null), [route]);
+  const endV = pts?.[pts.length - 1];
+  return (
+    <group>
+      {pts && <Line points={pts} color="#3BD16F" lineWidth={5} />}
+      {endV && (
+        <mesh position={[endV.x, 3, endV.z]}>
+          <cylinderGeometry args={[6, 6, 2, 24]} />
+          <meshBasicMaterial color="#3BD16F" />
+        </mesh>
+      )}
+      <Html position={[v.x, 40, v.z]} center pointerEvents="none" zIndexRange={[6, 0]}>
+        <div className="pointer-events-none flex flex-col items-center">
+          <span className="whitespace-nowrap rounded-full bg-[#4B8CC4] px-3 py-1 font-bold text-sm text-white">
+            <span className="font-mono">{Math.round(probe.cm)}</span> ซม.
+          </span>
+          <span className="h-9 w-0.5 bg-[#4B8CC4]" />
+          <span className="size-2.5 rounded-full bg-[#4B8CC4]" />
+        </div>
+      </Html>
+    </group>
+  );
+}
+
 function Rain({ intensity, size }: { intensity: number; size: number }) {
   const COUNT = 2400;
   const ref = useRef<THREE.LineSegments>(null);
@@ -761,7 +847,7 @@ function Landmarks({ city }: { city: CityData }) {
   return (
     <>
       {items.map((l, i) => (
-        <Html key={l.n} position={at[i]} center zIndexRange={[4, 0]}>
+        <Html key={l.n} position={at[i]} center pointerEvents="none" zIndexRange={[4, 0]}>
           <div
             ref={(el) => {
               els.current[i] = el;
@@ -826,7 +912,16 @@ function Sun({ size, hero, night, mapSize }: { size: number; hero: boolean; nigh
 
 export default function CityScene(props: CitySceneProps) {
   const { city, meta, depth, depthVersion, barrier, rain, peakCm, reducedMotion, zoomRef } = props;
-  const { variant = 'explore', label = 'น้ำลึกสุด', night = false } = props;
+  const { variant = 'explore', label = 'น้ำลึกสุด', night = false, onPick, cursor, probe, tools, route } = props;
+  // A click, not the end of a drag to turn the camera.
+  const pick = useCallback(
+    (e: ThreeEvent<MouseEvent>) => {
+      if (!onPick || e.delta > 6) return;
+      e.stopPropagation();
+      onPick(e.point.x, -e.point.z);
+    },
+    [onPick],
+  );
   const hero = variant === 'hero';
   const animating = (rain > 0 || hero) && !reducedMotion;
   const [ceiling] = useState(initialQuality);
@@ -844,7 +939,7 @@ export default function CityScene(props: CitySceneProps) {
       gl={{ antialias: true }}
       shadows="soft"
       aria-hidden="true"
-      style={hero ? { pointerEvents: 'none' } : undefined}
+      style={hero ? { pointerEvents: 'none' } : cursor ? { cursor } : undefined}
     >
       <color attach="background" args={[bg]} />
       {/* Heavier rain = thicker haze: the far edge of the city fades sooner. */}
@@ -856,22 +951,27 @@ export default function CityScene(props: CitySceneProps) {
       <Sun size={city.sizeM} hero={hero} night={night} mapSize={tier.shadow} />
       <Effects ao={tier.ao && !hero} bloom={night && quality !== 'low'} />
       {animating && <QualityMonitor quality={quality} ceiling={ceiling} onChange={onQuality} />}
-      <Ground city={city} />
-      <Buildings city={city} hero={hero} night={night} details={tier.details && !hero} />
+      {/* biome-ignore lint/a11y/noStaticElementInteractions: a three.js group, not a DOM element */}
+      <group onClick={onPick ? pick : undefined}>
+        <Ground city={city} />
+        <Buildings city={city} hero={hero} night={night} details={tier.details && !hero} />
+        <Water
+          meta={meta}
+          depth={depth}
+          depthVersion={depthVersion}
+          rain={rain}
+          reducedMotion={reducedMotion}
+          hero={hero}
+          night={night}
+        />
+      </group>
       <StreetLife city={city} meta={meta} depth={depth} depthVersion={depthVersion} night={night} />
-      <Water
-        meta={meta}
-        depth={depth}
-        depthVersion={depthVersion}
-        rain={rain}
-        reducedMotion={reducedMotion}
-        hero={hero}
-        night={night}
-      />
       {barrier && <Barrier line={city.barrier} />}
+      {tools && tools.length > 0 && <ToolMarkers tools={tools} />}
+      {probe && <ProbeMarker probe={probe} route={route} />}
       {animating && rain > 0 && <Rain intensity={rain} size={city.sizeM} />}
       {!hero && <Landmarks city={city} />}
-      <Html position={[low.x, 70, low.z]} center zIndexRange={[5, 0]}>
+      <Html position={[low.x, 70, low.z]} center pointerEvents="none" zIndexRange={[5, 0]}>
         <div className="pointer-events-none flex flex-col items-center">
           <span
             className={`whitespace-nowrap rounded-full bg-accent font-bold text-[#1A1206] ${hero ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-base'}`}

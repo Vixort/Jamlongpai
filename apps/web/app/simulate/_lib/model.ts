@@ -1,4 +1,4 @@
-import type { CityInput, RainScenario } from '@jamlongpai/sim-core';
+import type { CityInput, FloodTool, RainPattern, RainScenario } from '@jamlongpai/sim-core';
 
 /** city.json as written by scripts/build-city.mts. */
 export interface CityData extends CityInput {
@@ -54,6 +54,9 @@ export interface SimState {
   drain: number;
   canal: number;
   barrier: boolean;
+  pattern: RainPattern;
+  /** Sandbags, pumps and clogged drains placed on the map. */
+  tools: FloodTool[];
   /** Hours since the rain started. */
   hours: number;
   /** Simulated minutes per real second. */
@@ -79,6 +82,8 @@ export const initialState: SimState = {
   drain: 60,
   canal: 40,
   barrier: false,
+  pattern: 'peak',
+  tools: [],
   hours: 2.1,
   speed: 10,
   playing: false,
@@ -88,7 +93,8 @@ export const initialState: SimState = {
 export type SimAction =
   | { type: 'set'; patch: Partial<SimState> }
   | { type: 'preset'; index: number }
-  | { type: 'tick'; dtSec: number }
+  /** `limitH`: don't run past the frames computed so far. */
+  | { type: 'tick'; dtSec: number; limitH?: number }
   | { type: 'togglePlay' };
 
 export function reducer(s: SimState, a: SimAction): SimState {
@@ -105,8 +111,8 @@ export function reducer(s: SimState, a: SimAction): SimState {
       return { ...s, rain: p.rain, duration: p.duration, preset: a.index, hours: p.duration };
     }
     case 'tick': {
-      const hours = s.hours + (a.dtSec * s.speed) / 60;
       const end = timelineEnd(s);
+      const hours = Math.min(s.hours + (a.dtSec * s.speed) / 60, a.limitH ?? end);
       return hours >= end ? { ...s, hours: end, playing: false } : { ...s, hours };
     }
     case 'togglePlay':
@@ -121,7 +127,19 @@ export const toScenario = (s: SimState): RainScenario => ({
   drainMmH: s.drain,
   canalPct: s.canal,
   barrier: s.barrier,
+  pattern: s.pattern,
+  tools: s.tools,
 });
+
+/** Most things that can be placed on the map at once. */
+export const MAX_TOOLS = 10;
+
+export const rainPatterns: { id: RainPattern; label: string; hint: string }[] = [
+  { id: 'peak', label: 'ค่อยๆ หนักขึ้น', hint: 'หนักสุดกลางพายุ แล้วซาลง' },
+  { id: 'early', label: 'เทลงมาทีเดียว', hint: 'หนักสุดตอนต้น แล้วเบาลง' },
+  { id: 'late', label: 'หนักช่วงท้าย', hint: 'ปรอยๆ ก่อน แล้วเทหนัก' },
+  { id: 'bursts', label: 'มาเป็นระลอก', hint: 'หนักสองช่วง เว้นช่วงกลาง' },
+];
 
 export function formatHours(h: number): string {
   const whole = Math.floor(h);
@@ -140,9 +158,24 @@ export function bodyLabel(cm: number): string {
   return 'น้ำสูงถึงอก';
 }
 
+/** `excess`: rain the drains are not taking right now, mm/h. `cm`: depth at the low spot. */
 export function statusOf(excess: number, cm: number): { text: string; tone: 'ok' | 'warn' | 'alert' } {
-  if (excess === 0) return { text: 'ท่อระบายน้ำยังรับไหว ถนนยังแห้ง', tone: 'ok' };
+  if (cm < 3 && excess <= 0) return { text: 'ท่อระบายน้ำยังรับไหว ถนนยังแห้ง', tone: 'ok' };
+  if (cm < 3) return { text: 'ฝนตกเกินที่ท่อรับไหว น้ำเริ่มขังตามขอบถนน', tone: 'warn' };
   if (cm < 30) return { text: 'น้ำเริ่มขังในที่ต่ำ รถยังพอผ่านได้', tone: 'warn' };
   if (cm < 80) return { text: 'น้ำท่วมถนน รถเก๋งผ่านไม่ได้', tone: 'alert' };
   return { text: 'ท่วมหนัก ชั้นล่างของบ้านเริ่มจมน้ำ', tone: 'alert' };
+}
+
+/** One line describing a setup, e.g. for the scenario saved to compare against. */
+export function describeSetup(s: SimState): string {
+  const parts = [`ฝน ${s.rain} มม./ชม. ${s.duration} ชม.`, `ท่อ ${s.drain}`, `คลอง ${s.canal}%`];
+  const pat = rainPatterns.find((p) => p.id === s.pattern);
+  if (pat && s.pattern !== 'peak') parts.push(pat.label);
+  if (s.barrier) parts.push('มีคันกั้น');
+  const count = (k: string) => s.tools.filter((t) => t.kind === k).length;
+  if (count('pump')) parts.push(`ปั๊ม ${count('pump')}`);
+  if (count('sandbag')) parts.push(`กระสอบทราย ${count('sandbag')}`);
+  if (count('clog')) parts.push(`ท่อตัน ${count('clog')}`);
+  return parts.join(' · ');
 }

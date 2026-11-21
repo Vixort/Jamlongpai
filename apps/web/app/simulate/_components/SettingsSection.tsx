@@ -1,5 +1,6 @@
+import { patternShape } from '@jamlongpai/sim-core';
 import type { Dispatch, ReactNode } from 'react';
-import { presets, type SimAction, type SimState } from '../_lib/model';
+import { presets, rainPatterns, type SimAction, type SimState } from '../_lib/model';
 
 function Card({
   icon,
@@ -52,10 +53,34 @@ function Cloud({ drops, storm }: { drops: number; storm: boolean }) {
   );
 }
 
+/** Rain over the storm for one pattern, as little bars. */
+function PatternBars({ pattern }: { pattern: SimState['pattern'] }) {
+  const n = 12;
+  return (
+    <svg viewBox="0 0 120 34" aria-hidden="true" className="block h-8 w-full">
+      {Array.from({ length: n }, (_, i) => {
+        const v = patternShape(pattern, (i + 0.5) / n) / 1.8;
+        const h = Math.max(2, v * 32);
+        // biome-ignore lint/suspicious/noArrayIndexKey: fixed bars
+        return <rect key={i} x={i * 10 + 1} y={34 - h} width="8" height={h} rx="2" fill="#4B8CC4" />;
+      })}
+    </svg>
+  );
+}
+
 const range = (value: number, min: number, max: number) =>
   ({ '--fill': `${((value - min) / (max - min)) * 100}%` }) as React.CSSProperties;
 
-export function SettingsSection({ state, dispatch }: { state: SimState; dispatch: Dispatch<SimAction> }) {
+export function SettingsSection({
+  state,
+  dispatch,
+  compare,
+}: {
+  state: SimState;
+  dispatch: Dispatch<SimAction>;
+  /** The compare-with-a-saved-setup panel, shown under the header. */
+  compare?: ReactNode;
+}) {
   const set = (patch: Partial<SimState>) => dispatch({ type: 'set', patch });
   return (
     <section aria-labelledby="settings-h" className="bg-surface-muted px-4 py-12 md:px-8 md:py-16">
@@ -66,6 +91,7 @@ export function SettingsSection({ state, dispatch }: { state: SimState; dispatch
           </h2>
           <p className="text-ink-2">ลองเปลี่ยนทีละอย่าง แล้วดูว่าน้ำในเมืองและกราฟด้านล่างเปลี่ยนไปอย่างไร</p>
         </header>
+        {compare}
 
         <div className="-mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-1 md:mx-0 md:grid md:grid-cols-3 md:overflow-visible md:px-0">
           {presets.map((p, i) => {
@@ -91,6 +117,38 @@ export function SettingsSection({ state, dispatch }: { state: SimState; dispatch
             );
           })}
         </div>
+
+        <fieldset
+          aria-labelledby="pattern-h"
+          className="flex min-w-0 flex-col gap-3 rounded-[20px] border border-line bg-surface p-5"
+        >
+          <div className="flex items-baseline justify-between gap-3">
+            <h3 id="pattern-h" className="font-semibold text-[18px]">
+              ฝนตกแบบไหน
+            </h3>
+            <p className="text-ink-2 text-sm">ปริมาณฝนรวมเท่ากันทุกแบบ ต่างกันแค่ช่วงที่ตกหนัก</p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 md:grid-cols-4">
+            {rainPatterns.map((p) => {
+              const on = state.pattern === p.id;
+              return (
+                <button
+                  key={p.id}
+                  type="button"
+                  aria-pressed={on}
+                  onClick={() => set({ pattern: p.id })}
+                  className={`flex cursor-pointer flex-col gap-2 rounded-[14px] border-2 p-3 text-left ${
+                    on ? 'border-primary bg-primary-tint' : 'border-line bg-paper hover:border-[#C9BBA4]'
+                  }`}
+                >
+                  <PatternBars pattern={p.id} />
+                  <span className="font-semibold">{p.label}</span>
+                  <span className="text-ink-2 text-sm">{p.hint}</span>
+                </button>
+              );
+            })}
+          </div>
+        </fieldset>
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <Card
