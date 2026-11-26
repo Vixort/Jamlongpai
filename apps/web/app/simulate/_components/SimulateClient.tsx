@@ -26,10 +26,19 @@ import { ControlBand } from './ControlBand';
 import { MissionSection } from './MissionSection';
 import { PlacePicker } from './PlacePicker';
 import { type Probe, ProbeCard, type ProbeRoute } from './ProbeCard';
+import { QualityMenu } from './QualityMenu';
+import { loadPref, type QualityPref, savePref } from './quality';
+import { SceneMenu } from './SceneMenu';
 import { SettingsSection } from './SettingsSection';
+import { Suggest2D } from './Suggest2D';
 import { type ToolMode, ToolPalette } from './ToolPalette';
 
 const POI_KIND = { hospital: 'โรงพยาบาล', school: 'โรงเรียน', station: 'สถานีรถไฟฟ้า' } as const;
+
+const FloodMap2D = dynamic(() => import('./FloodMap2D'), {
+  ssr: false,
+  loading: () => <StageMessage text="กำลังวาดแผนที่…" />,
+});
 
 const CityScene = dynamic(() => import('./CityScene'), {
   ssr: false,
@@ -67,6 +76,15 @@ export function SimulateClient({ slug }: { slug: string }) {
   const mission = findMission(missionId);
   const [sound, setSound] = useState(false);
   const [copied, setCopied] = useState(false);
+  /** Graphics quality: the user's choice, and the tier the scene draws now. */
+  const [qualityPref, setQualityPref] = useState<QualityPref>('auto');
+  /** 3D city or the light 2D map; kept in the shared link. */
+  const [view, setView] = useState<'3d' | '2d'>('3d');
+  useEffect(() => setQualityPref(loadPref()), []);
+  const pickQuality = useCallback((p: QualityPref) => {
+    setQualityPref(p);
+    savePref(p);
+  }, []);
 
   useEffect(() => {
     const ctrl = new AbortController();
@@ -87,6 +105,7 @@ export function SimulateClient({ slug }: { slug: string }) {
         }
         if (Object.keys(shared.patch).length) dispatch({ type: 'set', patch: shared.patch });
         if (shared.probe) setProbe(shared.probe);
+        setView(shared.view);
         setPlace(p);
       })
       .catch((e) => e.name !== 'AbortError' && setError(true));
@@ -164,13 +183,19 @@ export function SimulateClient({ slug }: { slug: string }) {
   useEffect(() => {
     if (!place) return;
     const t = setTimeout(() => {
-      const q = encodeShare(state, probe, missionId);
+      const q = new URLSearchParams(encodeShare(state, probe, missionId, view));
+      // Developer switches are not part of the scene but must survive the rewrite.
+      const now = new URLSearchParams(window.location.search);
+      for (const k of ['perf', 'quality']) {
+        const v = now.get(k);
+        if (v) q.set(k, v);
+      }
       window.history.replaceState(null, '', `${window.location.pathname}?${q}`);
     }, 400);
     return () => clearTimeout(t);
-  }, [place, state, probe, missionId]);
+  }, [place, state, probe, missionId, view]);
   const share = async () => {
-    const url = `${window.location.origin}${window.location.pathname}?${encodeShare(state, probe, missionId)}`;
+    const url = `${window.location.origin}${window.location.pathname}?${encodeShare(state, probe, missionId, view)}`;
     try {
       if (navigator.share && window.matchMedia('(pointer: coarse)').matches) {
         await navigator.share({ title: document.title, url });
@@ -282,8 +307,26 @@ export function SimulateClient({ slug }: { slug: string }) {
 
   return (
     <main className="flex min-h-dvh flex-col bg-[#0E1F1D]">
-      <section aria-label="ฉากเมือง 3 มิติ" className="relative h-[62vh] min-h-[420px] md:h-[min(78vh,760px)]">
-        {place && shown && impact ? (
+      <section
+        aria-label={view === '2d' ? 'แผนที่น้ำท่วม 2 มิติ' : 'ฉากเมือง 3 มิติ'}
+        className="relative h-[62vh] min-h-[420px] md:h-[min(78vh,760px)]"
+      >
+        {place && shown && impact && view === '2d' ? (
+          <FloodMap2D
+            city={place.city}
+            meta={place.meta}
+            depth={shown}
+            depthVersion={depthVersion}
+            barrier={state.barrier}
+            peakCm={impact.peak}
+            zoomRef={zoomRef}
+            onPick={onPick}
+            cursor={mode === 'probe' ? 'pointer' : 'crosshair'}
+            probe={probe ? { ...probe, cm: probeCm } : null}
+            tools={tools}
+            route={route?.path ?? null}
+          />
+        ) : place && shown && impact ? (
           <CityScene
             city={place.city}
             meta={place.meta}
@@ -300,17 +343,42 @@ export function SimulateClient({ slug }: { slug: string }) {
             probe={probe ? { ...probe, cm: probeCm } : null}
             tools={tools}
             route={route?.path ?? null}
+            quality={qualityPref}
           />
         ) : (
           <StageMessage text={error ? 'โหลดข้อมูลเมืองไม่สำเร็จ ลองรีเฟรชหน้าอีกครั้ง' : 'กำลังโหลดข้อมูลเมือง…'} />
         )}
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-3 p-4 md:p-6">
+        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 md:gap-3 md:p-6">
           <PlacePicker current={slug} />
+          <button
+            type="button"
+            onClick={() => setView((v) => (v === '2d' ? '3d' : '2d'))}
+            aria-label={view === '2d' ? 'ดูเมือง 3 มิติ' : 'ดูแผนที่ 2 มิติ'}
+            title={view === '2d' ? 'ดูเมือง 3 มิติ' : 'ดูแผนที่ 2 มิติ (ลื่นกว่า)'}
+            className="pointer-events-auto ml-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
+          >
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 24 24"
+              className="hidden size-4 md:block"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth={2}
+              strokeLinejoin="round"
+            >
+              {view === '2d' ? (
+                <path d="M12 3 3 8l9 5 9-5-9-5ZM3 8v8l9 5 9-5V8M12 13v8" />
+              ) : (
+                <path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20V6.5ZM9 4v13.5M15 6.5V20" />
+              )}
+            </svg>
+            <span className="font-mono">{view === '2d' ? '3D' : '2D'}</span>
+          </button>
           <button
             type="button"
             onClick={share}
             aria-label="แชร์ฉากนี้"
-            className="pointer-events-auto ml-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
+            className="pointer-events-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
           >
             <svg
               aria-hidden="true"
@@ -334,7 +402,7 @@ export function SimulateClient({ slug }: { slug: string }) {
             aria-pressed={sound}
             aria-label="เสียงฝน"
             onClick={() => setSound((v) => !v)}
-            className="pointer-events-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
+            className="pointer-events-auto hidden min-h-11 min-w-11 shrink-0 cursor-pointer md:flex items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
           >
             <svg
               aria-hidden="true"
@@ -349,34 +417,49 @@ export function SimulateClient({ slug }: { slug: string }) {
             </svg>
             <span className="sr-only md:not-sr-only">{sound ? 'เสียงเปิด' : 'เสียงปิด'}</span>
           </button>
-          <button
-            type="button"
-            aria-pressed={night}
-            onClick={() => setNight((n) => !n)}
-            className="pointer-events-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold md:px-4 text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)]"
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="size-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
+          {view === '3d' && (
+            <button
+              type="button"
+              aria-pressed={night}
+              onClick={() => setNight((n) => !n)}
+              className="pointer-events-auto hidden min-h-11 min-w-11 shrink-0 cursor-pointer md:flex items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold md:px-4 text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)]"
             >
-              {night ? (
-                <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" strokeLinejoin="round" />
-              ) : (
-                <>
-                  <circle cx="12" cy="12" r="4" />
-                  <path
-                    d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
-                    strokeLinecap="round"
-                  />
-                </>
-              )}
-            </svg>
-            <span className="sr-only md:not-sr-only">{night ? 'กลางคืน' : 'กลางวัน'}</span>
-          </button>
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                className="size-4"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={2}
+              >
+                {night ? (
+                  <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" strokeLinejoin="round" />
+                ) : (
+                  <>
+                    <circle cx="12" cy="12" r="4" />
+                    <path
+                      d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
+                      strokeLinecap="round"
+                    />
+                  </>
+                )}
+              </svg>
+              <span className="sr-only md:not-sr-only">{night ? 'กลางคืน' : 'กลางวัน'}</span>
+            </button>
+          )}
+          {view === '3d' && (
+            <div className="hidden md:contents">
+              <QualityMenu pref={qualityPref} onPref={pickQuality} />
+            </div>
+          )}
+          <SceneMenu
+            sound={sound}
+            onSound={() => setSound((v) => !v)}
+            night={view === '3d' ? night : null}
+            onNight={() => setNight((n) => !n)}
+            quality={view === '3d' ? qualityPref : null}
+            onQuality={pickQuality}
+          />
           <div
             className="pointer-events-auto hidden rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] p-1 backdrop-blur-[16px] md:flex"
             aria-hidden="true"
@@ -385,6 +468,7 @@ export function SimulateClient({ slug }: { slug: string }) {
             <span className="px-4 py-2 text-[#C9D6D1]">ไฟไหม้ · เร็วๆ นี้</span>
           </div>
         </div>
+        {place && view === '3d' && <Suggest2D active={qualityPref === 'auto'} onSwitch={() => setView('2d')} />}
         {place && (
           <ToolPalette
             mode={mode}

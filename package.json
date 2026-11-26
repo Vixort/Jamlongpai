@@ -14,7 +14,14 @@
     "test": "turbo run test",
     "build:city": "tsx scripts/build-city.mts",
     "build:terrain": "tsx scripts/build-terrain.mts",
-    "build:hero-flood": "tsx scripts/build-hero-flood.mts"
+    "build:hero-flood": "tsx scripts/build-hero-flood.mts",
+    "db:up": "docker compose up -d --wait db",
+    "db:down": "docker compose stop db",
+    "db:generate": "pnpm --filter @jamlongpai/db generate",
+    "db:migrate": "pnpm --filter @jamlongpai/db migrate",
+    "db:seed": "pnpm --filter @jamlongpai/db seed",
+    "db:seed:demo": "pnpm --filter @jamlongpai/db seed:demo",
+    "db:studio": "pnpm --filter @jamlongpai/db studio"
   },
   "devDependencies": {
     "@biomejs/biome": "^2.6.8",

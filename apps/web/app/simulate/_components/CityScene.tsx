@@ -11,7 +11,9 @@ import * as THREE from 'three';
 import type { CityData, TerrainMeta } from '../_lib/model';
 import { buildBuildings, buildingMaterials } from './buildings';
 import { onPbrLoaded, pbr } from './pbr';
+import { fullFlags, type PerfFlags, PerfMeter, PerfPanel, PerfStore, perfEnabled } from './perf';
 import { buildProps, depthAt, type Instance, vehicleMatrices } from './props';
+import { AUTO_START, LADDER, liveQuality, type QualityPref, TIERS, type Tier } from './quality';
 import { buildStreets, buildTrees, grainTexture, groundTexture } from './streets';
 import { waterMaterial } from './water';
 
@@ -45,78 +47,74 @@ export interface CitySceneProps {
   tools?: FloodTool[];
   /** Walk to safety from the probe, local metres. */
   route?: Pt[] | null;
-}
-
-export type Quality = 'high' | 'medium' | 'low';
-
-/**
- * What each quality tier draws. The tier starts from a guess about the device and then follows
- * the measured frame rate (see QualityMonitor).
- */
-const TIERS: Record<Quality, { dpr: number; ao: boolean; shadow: number; details: boolean }> = {
-  high: { dpr: 1.5, ao: true, shadow: 4096, details: true },
-  medium: { dpr: 1.25, ao: false, shadow: 2048, details: true },
-  low: { dpr: 1, ao: false, shadow: 0, details: false },
-};
-const ORDER: Quality[] = ['low', 'medium', 'high'];
-
-/** First guess: phones and small or low-memory machines start at medium. `?quality=` overrides. */
-function initialQuality(): Quality {
-  if (typeof window === 'undefined') return 'medium';
-  const forced = new URLSearchParams(window.location.search).get('quality');
-  if (forced === 'high' || forced === 'medium' || forced === 'low') return forced;
-  const nav = navigator as Navigator & { deviceMemory?: number };
-  const weak = (nav.hardwareConcurrency ?? 8) <= 4 || (nav.deviceMemory ?? 8) <= 4;
-  return window.innerWidth < 768 || weak ? 'medium' : 'high';
+  /** Graphics quality chosen by the user; 'auto' follows the measured frame rate. */
+  quality?: QualityPref;
 }
 
 /**
- * Measures frame rate only while frames are actually streaming (rain, hero orbit, dragging): with
- * an on-demand canvas, idle gaps would read as a terrible frame rate. Two slow windows in a row
- * step quality down; four fast ones step it back up, never above the starting tier, at most twice.
+ * Measures the frame rate on every drawn frame and, in auto mode, moves along LADDER.
+ *
+ * - Only runs of back-to-back frames count: an on-demand canvas sits idle between drags, and those
+ *   gaps are not slow frames.
+ * - Down: two slow half-second windows in a row (under 40 fps), so a slow machine is helped within
+ *   about a second; two steps at once when it is very slow (under 20 fps).
+ * - Up: 55 fps or better for 5 s of drawing. A step that was too slow before needs twice as long
+ *   each time it failed, and after three failures is not tried again, so quality does not flicker.
+ * - After any change it waits a second for shaders to compile before judging again.
  */
-function QualityMonitor({
-  quality,
-  ceiling,
-  onChange,
-}: {
-  quality: Quality;
-  ceiling: Quality;
-  onChange: (q: Quality) => void;
-}) {
-  const acc = useRef({ time: 0, frames: 0, slow: 0, fast: 0, ups: 0, warm: 0 });
+function AutoQuality({ step, onStep, adjust }: { step: number; onStep: (s: number) => void; adjust: boolean }) {
+  const a = useRef({ t: 0, n: 0, rt: 0, rn: 0, slow: 0, good: 0, warm: 1.5, fails: [] as number[] });
+  // A new step (from here or the user) restarts the warm-up.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: `step` and `adjust` are the triggers
+  useEffect(() => {
+    a.current.warm = 1;
+    a.current.t = 0;
+    a.current.n = 0;
+  }, [step, adjust]);
   useFrame((_, dt) => {
-    const a = acc.current;
-    if (dt > 0.25) return; // idle gap, not a slow frame
-    if (a.warm < 2) {
-      a.warm += dt; // let shaders compile and textures upload first
+    const c = a.current;
+    if (dt > 0.25) {
+      c.t = 0;
+      c.n = 0;
       return;
     }
-    a.time += dt;
-    a.frames++;
-    if (a.time < 2) return;
-    const fps = a.frames / a.time;
-    a.time = 0;
-    a.frames = 0;
-    const at = ORDER.indexOf(quality);
-    if (fps < 26) {
-      a.fast = 0;
-      if (++a.slow >= 2 && at > 0) {
-        a.slow = 0;
-        a.warm = 0;
-        onChange(ORDER[at - 1] as Quality);
+    // Shown in the quality menu, once a second.
+    c.rt += dt;
+    c.rn++;
+    if (c.rt >= 1) {
+      liveQuality.set({ fps: c.rn / c.rt, at: performance.now() });
+      c.rt = 0;
+      c.rn = 0;
+    }
+    if (!adjust) return;
+    if (c.warm > 0) {
+      c.warm -= dt;
+      return;
+    }
+    c.t += dt;
+    c.n++;
+    if (c.t < 0.5) return;
+    const fps = c.n / c.t;
+    c.t = 0;
+    c.n = 0;
+    if (fps < 40) {
+      c.good = 0;
+      if (++c.slow >= 2 && step > 0) {
+        c.slow = 0;
+        c.fails[step] = (c.fails[step] ?? 0) + 1;
+        onStep(Math.max(0, step - (fps < 20 ? 2 : 1)));
       }
-    } else if (fps > 55) {
-      a.slow = 0;
-      if (++a.fast >= 4 && at < ORDER.indexOf(ceiling) && a.ups < 2) {
-        a.fast = 0;
-        a.ups++;
-        a.warm = 0;
-        onChange(ORDER[at + 1] as Quality);
+    } else if (fps >= 55) {
+      c.slow = 0;
+      c.good += 0.5;
+      const failed = c.fails[step + 1] ?? 0;
+      if (step < LADDER.length - 1 && failed < 3 && c.good >= 5 * 2 ** failed) {
+        c.good = 0;
+        onStep(step + 1);
       }
     } else {
-      a.slow = 0;
-      a.fast = 0;
+      c.slow = 0;
+      c.good = 0;
     }
   });
   return null;
@@ -418,7 +416,7 @@ function StreetLife({
   );
 }
 
-function Ground({ city }: { city: CityData }) {
+function Ground({ city, trees = true, plain = false }: { city: CityData; trees?: boolean; plain?: boolean }) {
   const streets = useMemo(() => buildStreets(city), [city]);
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => onPbrLoaded(invalidate), [invalidate]);
@@ -453,16 +451,19 @@ function Ground({ city }: { city: CityData }) {
     g.rotateX(-Math.PI / 2);
     return g;
   }, [city]);
+  // A new key builds a new material: three only recompiles a shader when maps come or go that way.
+  const k = plain ? 'plain' : 'full';
   return (
     <group>
       <mesh rotation-x={-Math.PI / 2} receiveShadow>
         <planeGeometry args={[city.sizeM, city.sizeM]} />
         <meshStandardMaterial
+          key={k}
           color="#FFFFFF"
           map={tex.ground}
-          normalMap={tex.groundNormal}
+          normalMap={plain ? null : tex.groundNormal}
           normalScale={[0.6, 0.6]}
-          roughnessMap={tex.groundRough}
+          roughnessMap={plain ? null : tex.groundRough}
           roughness={1}
         />
       </mesh>
@@ -471,9 +472,10 @@ function Ground({ city }: { city: CityData }) {
       </mesh>
       <mesh geometry={streets.pavement} receiveShadow>
         <meshStandardMaterial
+          key={k}
           color="#A9A49A"
           map={tex.pavement}
-          normalMap={tex.pavementNormal}
+          normalMap={plain ? null : tex.pavementNormal}
           roughness={0.95}
           side={THREE.DoubleSide}
         />
@@ -486,10 +488,11 @@ function Ground({ city }: { city: CityData }) {
       </mesh>
       <mesh geometry={streets.asphalt} receiveShadow>
         <meshStandardMaterial
+          key={k}
           color="#FFFFFF"
           map={tex.asphalt}
-          normalMap={tex.asphaltNormal}
-          roughnessMap={tex.asphaltRough}
+          normalMap={plain ? null : tex.asphaltNormal}
+          roughnessMap={plain ? null : tex.asphaltRough}
           roughness={1}
           side={THREE.DoubleSide}
         />
@@ -504,7 +507,7 @@ function Ground({ city }: { city: CityData }) {
         <meshStandardMaterial color="#E9B43C" roughness={0.6} side={THREE.DoubleSide} />
       </mesh>
       <Piers piers={streets.piers} />
-      <Trees city={city} />
+      {trees && <Trees city={city} />}
     </group>
   );
 }
@@ -913,6 +916,7 @@ function Sun({ size, hero, night, mapSize }: { size: number; hero: boolean; nigh
 export default function CityScene(props: CitySceneProps) {
   const { city, meta, depth, depthVersion, barrier, rain, peakCm, reducedMotion, zoomRef } = props;
   const { variant = 'explore', label = 'น้ำลึกสุด', night = false, onPick, cursor, probe, tools, route } = props;
+  const { quality: pref = 'auto' } = props;
   // A click, not the end of a drag to turn the camera.
   const pick = useCallback(
     (e: ThreeEvent<MouseEvent>) => {
@@ -923,82 +927,124 @@ export default function CityScene(props: CitySceneProps) {
     [onPick],
   );
   const hero = variant === 'hero';
-  const animating = (rain > 0 || hero) && !reducedMotion;
-  const [ceiling] = useState(initialQuality);
-  const [quality, setQuality] = useState<Quality>(ceiling);
-  const tier = TIERS[quality];
-  const onQuality = useCallback((q: Quality) => setQuality(q), []);
+  // `?perf=1`: the performance lab overrides the tiers with its own switches and keeps drawing.
+  const [perf] = useState(() => (!hero && perfEnabled() ? new PerfStore() : null));
+  const [pf, setPf] = useState<PerfFlags>(fullFlags);
+  const animating = perf ? true : (rain > 0 || hero) && !reducedMotion;
+  const [step, setStep] = useState(AUTO_START);
+  const rung = LADDER[step] ?? { tier: 'medium' as const, dpr: 1 };
+  const quality = pref === 'auto' ? rung.tier : pref;
+  useEffect(() => liveQuality.set({ tier: quality }), [quality]);
+  // Stop drawing while the scene is scrolled out of view: rain would keep the GPU busy for nothing
+  // and make scrolling the rest of the page stutter.
+  const canvasEl = useRef<HTMLCanvasElement>(null);
+  const [inView, setInView] = useState(true);
+  useEffect(() => {
+    const el = canvasEl.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(([e]) => setInView(!!e?.isIntersecting));
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
+  const tier: Tier = perf
+    ? {
+        dpr: pf.dpr,
+        ao: pf.effects,
+        shadow: pf.shadows ? 4096 : 0,
+        details: pf.details,
+        trees: pf.trees,
+        streetLife: pf.streetLife,
+        plainGround: false,
+        bloom: pf.effects,
+      }
+    : TIERS[quality];
+  // Never more pixels than the screen has; fewer on the low tiers.
+  const [screenDpr] = useState(() => (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1));
+  const dpr = perf ? tier.dpr : Math.min(screenDpr, pref === 'auto' ? rung.dpr : tier.dpr);
   const bg = night ? NIGHT_SKY : SKY;
   const low = toV([city.lowSpot.x, city.lowSpot.y]);
 
   return (
-    <Canvas
-      frameloop={animating ? 'always' : 'demand'}
-      dpr={[1, tier.dpr]}
-      camera={{ position: [620, 760, 880], fov: 40, near: 5, far: 6000 }}
-      gl={{ antialias: true }}
-      shadows="soft"
-      aria-hidden="true"
-      style={hero ? { pointerEvents: 'none' } : cursor ? { cursor } : undefined}
-    >
-      <color attach="background" args={[bg]} />
-      {/* Heavier rain = thicker haze: the far edge of the city fades sooner. */}
-      <fog attach="fog" args={hero ? [bg, 1500, 3400] : [bg, 1500 - rain * 500, 3300 - rain * 900]} />
-      <Sky hero={hero} night={night} />
-      <hemisphereLight
-        args={night ? ['#33465E', '#0A1214', 0.35] : hero ? ['#FFF3E2', '#1B2C29', 0.9] : ['#E6F1EC', '#0E1F1D', 0.85]}
-      />
-      <Sun size={city.sizeM} hero={hero} night={night} mapSize={tier.shadow} />
-      <Effects ao={tier.ao && !hero} bloom={night && quality !== 'low'} />
-      {animating && <QualityMonitor quality={quality} ceiling={ceiling} onChange={onQuality} />}
-      {/* biome-ignore lint/a11y/noStaticElementInteractions: a three.js group, not a DOM element */}
-      <group onClick={onPick ? pick : undefined}>
-        <Ground city={city} />
-        <Buildings city={city} hero={hero} night={night} details={tier.details && !hero} />
-        <Water
-          meta={meta}
-          depth={depth}
-          depthVersion={depthVersion}
-          rain={rain}
-          reducedMotion={reducedMotion}
-          hero={hero}
-          night={night}
+    <>
+      {perf && <PerfPanel flags={pf} onFlags={setPf} store={perf} />}
+      <Canvas
+        ref={canvasEl}
+        frameloop={!inView ? 'never' : animating ? 'always' : 'demand'}
+        dpr={dpr}
+        camera={{ position: [620, 760, 880], fov: 40, near: 5, far: 6000 }}
+        gl={{ antialias: true }}
+        shadows="soft"
+        aria-hidden="true"
+        style={hero ? { pointerEvents: 'none' } : cursor ? { cursor } : undefined}
+      >
+        <color attach="background" args={[bg]} />
+        {/* Heavier rain = thicker haze: the far edge of the city fades sooner. */}
+        <fog attach="fog" args={hero ? [bg, 1500, 3400] : [bg, 1500 - rain * 500, 3300 - rain * 900]} />
+        <Sky hero={hero} night={night} />
+        <hemisphereLight
+          args={
+            night ? ['#33465E', '#0A1214', 0.35] : hero ? ['#FFF3E2', '#1B2C29', 0.9] : ['#E6F1EC', '#0E1F1D', 0.85]
+          }
         />
-      </group>
-      <StreetLife city={city} meta={meta} depth={depth} depthVersion={depthVersion} night={night} />
-      {barrier && <Barrier line={city.barrier} />}
-      {tools && tools.length > 0 && <ToolMarkers tools={tools} />}
-      {probe && <ProbeMarker probe={probe} route={route} />}
-      {animating && rain > 0 && <Rain intensity={rain} size={city.sizeM} />}
-      {!hero && <Landmarks city={city} />}
-      <Html position={[low.x, 70, low.z]} center pointerEvents="none" zIndexRange={[5, 0]}>
-        <div className="pointer-events-none flex flex-col items-center">
-          <span
-            className={`whitespace-nowrap rounded-full bg-accent font-bold text-[#1A1206] ${hero ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-base'}`}
-          >
-            {label} <span className="font-mono">{peakCm}</span> ซม.
-          </span>
-          <span className={`w-0.5 bg-accent ${hero ? 'h-10' : 'h-14'}`} />
-          <span className="size-3 rounded-full bg-accent outline-[5px] outline-[rgba(232,155,45,0.3)] outline-solid" />
-        </div>
-      </Html>
-      {hero ? (
-        <HeroRig target={low} reducedMotion={reducedMotion} />
-      ) : (
-        <>
-          <OrbitControls
-            makeDefault
-            enableDamping
-            minDistance={120}
-            maxDistance={2200}
-            minPolarAngle={0.35}
-            maxPolarAngle={1.25}
-            screenSpacePanning={false}
-          />
-          {zoomRef && <Zoom zoomRef={zoomRef} />}
-          <CameraRig target={low} />
-        </>
-      )}
-    </Canvas>
+        <Sun size={city.sizeM} hero={hero} night={night} mapSize={tier.shadow} />
+        <Effects ao={tier.ao && !hero} bloom={night && tier.bloom} />
+        {perf && <PerfMeter store={perf} />}
+        {!perf && <AutoQuality step={step} onStep={setStep} adjust={pref === 'auto'} />}
+        {/* biome-ignore lint/a11y/noStaticElementInteractions: a three.js group, not a DOM element */}
+        <group onClick={onPick ? pick : undefined}>
+          <Ground city={city} trees={tier.trees} plain={tier.plainGround} />
+          {(!perf || pf.buildings) && (
+            <Buildings city={city} hero={hero} night={night} details={tier.details && !hero} />
+          )}
+          {(!perf || pf.water) && (
+            <Water
+              meta={meta}
+              depth={depth}
+              depthVersion={depthVersion}
+              rain={rain}
+              reducedMotion={reducedMotion}
+              hero={hero}
+              night={night}
+            />
+          )}
+        </group>
+        {tier.streetLife && (
+          <StreetLife city={city} meta={meta} depth={depth} depthVersion={depthVersion} night={night} />
+        )}
+        {barrier && <Barrier line={city.barrier} />}
+        {tools && tools.length > 0 && <ToolMarkers tools={tools} />}
+        {probe && <ProbeMarker probe={probe} route={route} />}
+        {animating && rain > 0 && (!perf || pf.rain) && <Rain intensity={rain} size={city.sizeM} />}
+        {!hero && (!perf || pf.landmarks) && <Landmarks city={city} />}
+        <Html position={[low.x, 70, low.z]} center pointerEvents="none" zIndexRange={[5, 0]}>
+          <div className="pointer-events-none flex flex-col items-center">
+            <span
+              className={`whitespace-nowrap rounded-full bg-accent font-bold text-[#1A1206] ${hero ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-base'}`}
+            >
+              {label} <span className="font-mono">{peakCm}</span> ซม.
+            </span>
+            <span className={`w-0.5 bg-accent ${hero ? 'h-10' : 'h-14'}`} />
+            <span className="size-3 rounded-full bg-accent outline-[5px] outline-[rgba(232,155,45,0.3)] outline-solid" />
+          </div>
+        </Html>
+        {hero ? (
+          <HeroRig target={low} reducedMotion={reducedMotion} />
+        ) : (
+          <>
+            <OrbitControls
+              makeDefault
+              enableDamping
+              minDistance={120}
+              maxDistance={2200}
+              minPolarAngle={0.35}
+              maxPolarAngle={1.25}
+              screenSpacePanning={false}
+            />
+            {zoomRef && <Zoom zoomRef={zoomRef} />}
+            <CameraRig target={low} />
+          </>
+        )}
+      </Canvas>
+    </>
   );
 }

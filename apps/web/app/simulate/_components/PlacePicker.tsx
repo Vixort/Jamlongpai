@@ -2,6 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
+import { LogoMark } from '../../_components/site/Logo';
+import { MenuDrawer } from '../../_components/site/MenuDrawer';
 import { featuredPlaces, statusLabel } from '../../hazards';
 
 const TILE: Record<string, { bg: string; bars: number[] }> = {
@@ -43,20 +45,9 @@ export function PlacePicker({ current }: { current: string }) {
 
   return (
     <div ref={root} className="pointer-events-auto relative flex items-center gap-2">
-      <a href="/" className={`flex rounded-full p-1.5 ${glass}`}>
-        <span className="sr-only">กลับหน้าแรก จำลองภัย</span>
-        <svg width="32" height="32" viewBox="0 0 36 36" aria-hidden="true">
-          <rect x="1" y="1" width="34" height="34" rx="17" fill="#E89B2D" />
-          <path
-            d="M7 24h22M7 19h6l3-6 4 11 3-5h6"
-            fill="none"
-            stroke="#1A1206"
-            strokeWidth="2.2"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-          />
-        </svg>
-      </a>
+      <MenuDrawer label="เปิดเมนูเว็บไซต์" className={`flex cursor-pointer rounded-full p-1.5 ${glass}`}>
+        <LogoMark size={32} round />
+      </MenuDrawer>
       <button
         type="button"
         aria-haspopup="dialog"

@@ -60,7 +60,9 @@ export function AnalysisSection({
               ที่{city.lowSpot.name} {bodyLabel(lowCm)}
             </h3>
             <DepthGauge cm={lowCm} />
-            <p className="text-[#C9D6D1] text-sm">เทียบกับรถเก๋ง เด็กสูง 120 ซม. และผู้ใหญ่สูง 170 ซม.</p>
+            <p className="text-[#C9D6D1] text-sm">
+              วาดสเกลเดียวกัน: รถเก๋งมองจากด้านหน้าสูง 145 ซม. เด็กสูง 120 ซม. ผู้ใหญ่สูง 170 ซม.
+            </p>
           </div>
           <div className="flex flex-col gap-4">
             <div className="grid grid-cols-3 gap-2 md:gap-3">

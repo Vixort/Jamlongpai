@@ -6,13 +6,20 @@ export interface Shared {
   patch: Partial<SimState>;
   probe: { x: number; y: number } | null;
   mission: string | null;
+  /** '2d' = the flat map instead of the 3D city. */
+  view: '3d' | '2d';
 }
 
 const KIND: Record<string, FloodTool['kind']> = { s: 'sandbag', p: 'pump', c: 'clog' };
 const CODE: Record<FloodTool['kind'], string> = { sandbag: 's', pump: 'p', clog: 'c' };
 
 /** Short query string, e.g. `r=80&d=3&dr=60&c=40&p=early&t=p:12,-40;s:100,20&h=2.1&q=10,20`. */
-export function encodeShare(s: SimState, probe: { x: number; y: number } | null, mission: string | null): string {
+export function encodeShare(
+  s: SimState,
+  probe: { x: number; y: number } | null,
+  mission: string | null,
+  view: '3d' | '2d' = '3d',
+): string {
   const q = new URLSearchParams();
   q.set('r', String(s.rain));
   q.set('d', String(s.duration));
@@ -24,6 +31,7 @@ export function encodeShare(s: SimState, probe: { x: number; y: number } | null,
   q.set('h', s.hours.toFixed(2));
   if (probe) q.set('q', `${Math.round(probe.x)},${Math.round(probe.y)}`);
   if (mission) q.set('m', mission);
+  if (view === '2d') q.set('v', '2d');
   return q.toString();
 }
 
@@ -66,5 +74,5 @@ export function decodeShare(search: string, sizeM: number, maxTools: number): Sh
     pr && Math.abs(Number(pr[1])) <= half && Math.abs(Number(pr[2])) <= half
       ? { x: Number(pr[1]), y: Number(pr[2]) }
       : null;
-  return { patch, probe, mission: q.get('m') };
+  return { patch, probe, mission: q.get('m'), view: q.get('v') === '2d' ? '2d' : '3d' };
 }

@@ -10,9 +10,11 @@
     "typecheck": "tsc -p ."
   },
   "dependencies": {
+    "@jamlongpai/db": "workspace:*",
     "@jamlongpai/sim-core": "workspace:*",
     "@jamlongpai/ui": "workspace:*",
     "@react-three/drei": "10.0.6",
+    "drizzle-orm": "^0.45.4",
     "@react-three/fiber": "9.1.2",
     "@react-three/postprocessing": "3.0.4",
     "next": "^16.4.6",

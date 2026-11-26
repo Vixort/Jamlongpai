@@ -1,0 +1,23 @@
+# Local development database: PostgreSQL 17 with PostGIS. Start with `docker compose up -d db`.
+# Development passwords only; a hosted database gets its own credentials.
+services:
+  db:
+    image: postgis/postgis:17-3.5
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: jlp
+      POSTGRES_PASSWORD: jlp_dev
+      POSTGRES_DB: jamlongpai
+    # 5433 on the host, so it doesn't clash with a Postgres already installed on 5432.
+    ports:
+      - "127.0.0.1:5433:5432"
+    volumes:
+      - jlp-pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U jlp -d jamlongpai"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  jlp-pgdata:
