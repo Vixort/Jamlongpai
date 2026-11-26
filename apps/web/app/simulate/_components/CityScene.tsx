@@ -3,10 +3,10 @@
 import type { FloodTool } from '@jamlongpai/sim-core';
 import { depthColor } from '@jamlongpai/ui';
 import { Environment, Html, Lightformer, Line, OrbitControls } from '@react-three/drei';
-import { Canvas, type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postprocessing';
 import { ToneMappingMode } from 'postprocessing';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { FireCity, FireRun, TruckKind } from '../_lib/fire';
 import type { CityData, TerrainMeta } from '../_lib/model';
@@ -19,6 +19,7 @@ import { fullFlags, type PerfFlags, PerfMeter, PerfPanel, PerfStore, perfEnabled
 import { buildProps, depthAt, type Instance, vehicleMatrices } from './props';
 import { patchQuake, type QuakeUniforms, quakeUniforms, setQuakeData, swayDir } from './quakeShader';
 import { AUTO_START, LADDER, liveQuality, type QualityPref, TIERS, type Tier } from './quality';
+import { ClickPick, SmoothZoom } from './sceneInput';
 import { buildStreets, buildTrees, grainTexture, groundTexture } from './streets';
 import { waterMaterial } from './water';
 
@@ -970,29 +971,6 @@ function HeroRig({ target, reducedMotion }: { target: THREE.Vector3; reducedMoti
   return null;
 }
 
-function Zoom({ zoomRef }: { zoomRef: NonNullable<CitySceneProps['zoomRef']> }) {
-  const camera = useThree((s) => s.camera);
-  const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
-  const invalidate = useThree((s) => s.invalidate);
-  useEffect(() => {
-    zoomRef.current = (dir) => {
-      const target = controls?.target ?? new THREE.Vector3();
-      const offset = camera.position
-        .clone()
-        .sub(target)
-        .multiplyScalar(dir > 0 ? 0.8 : 1.25);
-      if (offset.length() < 120 || offset.length() > 2200) return;
-      camera.position.copy(target).add(offset);
-      controls?.update();
-      invalidate();
-    };
-    return () => {
-      zoomRef.current = null;
-    };
-  }, [camera, controls, invalidate, zoomRef]);
-  return null;
-}
-
 /**
  * Image-based light made in code (no HDRI download): an overcast bright dome, a warm patch on the
  * sun's side and a darker street-level band. Rendered once into a small cube map, it gives glass
@@ -1285,15 +1263,8 @@ export default function CityScene(props: CitySceneProps) {
     focus,
   } = props;
   const { quality: pref = 'auto' } = props;
-  // A click, not the end of a drag to turn the camera.
-  const pick = useCallback(
-    (e: ThreeEvent<MouseEvent>) => {
-      if (!onPick || e.delta > 6) return;
-      e.stopPropagation();
-      onPick(e.point.x, -e.point.z);
-    },
-    [onPick],
-  );
+  // Clicks are raycast by hand against this group, see `ClickPick`.
+  const pickRoot = useRef<THREE.Group>(null);
   const hero = variant === 'hero';
   // `?perf=1`: the performance lab overrides the tiers with its own switches and keeps drawing.
   const [perf] = useState(() => (!hero && perfEnabled() ? new PerfStore() : null));
@@ -1363,8 +1334,7 @@ export default function CityScene(props: CitySceneProps) {
         <Effects ao={tier.ao && !hero} bloom={night && tier.bloom} />
         {perf && <PerfMeter store={perf} />}
         {!perf && <AutoQuality step={step} onStep={setStep} adjust={pref === 'auto'} />}
-        {/* biome-ignore lint/a11y/noStaticElementInteractions: a three.js group, not a DOM element */}
-        <group onClick={onPick ? pick : undefined}>
+        <group ref={pickRoot}>
           <Ground city={city} trees={tier.trees} plain={tier.plainGround} />
           {(!perf || pf.buildings) && (
             <Buildings
@@ -1424,7 +1394,8 @@ export default function CityScene(props: CitySceneProps) {
               maxPolarAngle={1.25}
               screenSpacePanning={false}
             />
-            {zoomRef && <Zoom zoomRef={zoomRef} />}
+            <SmoothZoom zoomRef={zoomRef} />
+            {onPick && <ClickPick target={pickRoot} onPick={onPick} />}
             <CameraRig target={focus ? toV(focus) : low} close={!!focus} />
           </>
         )}

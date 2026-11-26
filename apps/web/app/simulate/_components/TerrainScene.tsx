@@ -1,14 +1,15 @@
 'use client';
 
 import { Html, Line, OrbitControls } from '@react-three/drei';
-import { Canvas, type ThreeEvent, useFrame, useThree } from '@react-three/fiber';
-import { type RefObject, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Canvas, useFrame, useThree } from '@react-three/fiber';
+import { type RefObject, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import type { LoadedPlace } from '../_lib/model';
 import { centroid, fillPolygon, type Ground, groundOf, heightAt, stampLine } from '../_lib/terrain';
 import type { TsunamiGrid } from '../_lib/tsunami';
 import { BURN_MIN, fuelOf, type WildfireRun } from '../_lib/wildfire';
 import { buildBuildings, buildingMaterials } from './buildings';
+import { ClickPick, SmoothZoom } from './sceneInput';
 
 // Places on real ground (hills, coast): a height-field terrain from the Copernicus DEM, buildings
 // set on the slope, roads draped over it, forest as instanced trees, and either a wildfire drawn
@@ -178,11 +179,11 @@ if (vSince >= 0.0 && vSince < ${BURN_MIN.toFixed(1)}) {
 function Terrain({
   place,
   fire,
-  onPick,
+  pickRef,
 }: {
   place: LoadedPlace;
   fire?: TerrainSceneProps['fire'];
-  onPick?: (e: ThreeEvent<MouseEvent>) => void;
+  pickRef?: RefObject<THREE.Mesh | null>;
 }) {
   const g = useMemo(() => groundOf(place), [place]);
   const coast = place.meta.terrain.includes('shelf');
@@ -233,8 +234,7 @@ function Terrain({
     if (fire) u.uT.value = fire.live.current.t;
   });
   useEffect(() => () => geo.dispose(), [geo]);
-  // biome-ignore lint/a11y/noStaticElementInteractions: a three.js mesh, not a DOM element
-  return <mesh geometry={geo} material={mat} receiveShadow onClick={onPick} />;
+  return <mesh ref={pickRef} geometry={geo} material={mat} receiveShadow />;
 }
 
 /** Instanced trees on the forest cells; they burn with the ground under them. */
@@ -684,14 +684,8 @@ export default function TerrainScene(props: TerrainSceneProps) {
     reducedMotion = false,
   } = props;
   const g = useMemo(() => groundOf(place), [place]);
-  const pick = useCallback(
-    (e: ThreeEvent<MouseEvent>) => {
-      if (!onPick || e.delta > 6) return;
-      e.stopPropagation();
-      onPick(e.point.x, -e.point.z);
-    },
-    [onPick],
-  );
+  // Clicks are raycast by hand against the ground, see `ClickPick`.
+  const ground = useRef<THREE.Mesh>(null);
   const canvasEl = useRef<HTMLCanvasElement>(null);
   const [inView, setInView] = useState(true);
   useEffect(() => {
@@ -730,7 +724,7 @@ export default function TerrainScene(props: TerrainSceneProps) {
       <fog attach="fog" args={[SKY.horizon, size * 1.4, size * 3.2]} />
       <hemisphereLight args={['#EAF2F0', '#3A4A3A', 1.05]} />
       <directionalLight position={[-1600, 2200, 900]} intensity={2.1} color="#FFF1DC" />
-      <Terrain place={place} fire={fire} onPick={onPick ? pick : undefined} />
+      <Terrain place={place} fire={fire} pickRef={ground} />
       <Forest place={place} fire={fire} />
       <Roads place={place} />
       <Buildings place={place} />
@@ -747,6 +741,8 @@ export default function TerrainScene(props: TerrainSceneProps) {
         maxPolarAngle={1.3}
         screenSpacePanning={false}
       />
+      <SmoothZoom />
+      {onPick && <ClickPick target={ground} onPick={onPick} />}
       <CameraRig target={target} size={size} />
     </Canvas>
   );
