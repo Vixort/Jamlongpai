@@ -25,6 +25,8 @@ export const hazardColor = {
   quake: '#6D4C9A',
   pm25: '#6B747D',
   accident: '#B7791F',
+  wildfire: '#9A3412',
+  tsunami: '#0E7490',
 } as const;
 
 /** Water depth ramp. Breakpoints in centimetres; 30 cm is where a sedan can no longer pass. */

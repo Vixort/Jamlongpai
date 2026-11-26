@@ -17,6 +17,7 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { type FeaturedPlace, featuredPlaces } from '../apps/web/app/hazards';
+import { addShelf, bareEarth, demGrid } from './dem.mts';
 import { buildBarrier, buildTerrain } from './terrain.mts';
 
 const OVERPASS = 'https://overpass-api.de/api/interpreter';
@@ -246,7 +247,8 @@ ${osmBuildings ? `  way["building"](${bbox});\n  relation["building"](${bbox});\
   way["natural"="water"](${bbox});
   way["leisure"~"^(park|garden|pitch|playground)$"](${bbox});
   way["landuse"~"^(grass|recreation_ground|village_green|cemetery)$"](${bbox});
-  way["natural"~"^(wood|scrub)$"](${bbox});
+  way["natural"~"^(wood|scrub|beach)$"](${bbox});
+  way["landuse"~"^(forest|orchard|farmland|meadow)$"](${bbox});
   nwr["amenity"~"^(hospital|school)$"](${bbox});
   nwr["railway"="station"](${bbox});
   way["railway"~"^(rail|light_rail|subway|monorail)$"](${bbox});
@@ -471,10 +473,25 @@ async function buildPlace(place: FeaturedPlace) {
     .slice(0, 4)
     .map(([name, e]) => ({ name, pts: e.pts }));
 
-  // Synthetic terrain and flood barrier: see scripts/terrain.mts.
-  const n = Math.round(m.sizeM / CELL);
+  // Ground: real heights from the Copernicus DEM on hills and coasts, else synthetic (scripts/terrain.mts).
+  const cell = m.cell ?? CELL;
+  const n = Math.round(m.sizeM / cell);
   const low = proj(m.lowSpot);
-  const elev = buildTerrain({ sizeM: m.sizeM, cell: CELL, roads, lowSpot: { x: low[0], y: low[1] }, seed: place.slug });
+  let elev: Float32Array;
+  let terrain = 'synthetic-streets';
+  if (m.dem) {
+    const dem = await demGrid(c, m.sizeM, cell);
+    elev = dem.elev;
+    if (m.dem === 'coast') {
+      bareEarth(elev, n);
+      addShelf(elev, n, cell);
+    }
+    terrain = m.dem === 'coast' ? 'copernicus-glo30+shelf' : 'copernicus-glo30';
+    sources.push('ความสูงพื้นดิน: Copernicus DEM (ESA)');
+    console.log(`  DEM tiles ${dem.tiles.join(',')}, downloaded ${(dem.fetched / 1e6).toFixed(2)} MB`);
+  } else {
+    elev = buildTerrain({ sizeM: m.sizeM, cell, roads, lowSpot: { x: low[0], y: low[1] }, seed: place.slug });
+  }
   const barrier = buildBarrier({ x: low[0], y: low[1] });
 
   const dir_ = join(OUT_DIR, place.slug);
@@ -501,7 +518,7 @@ async function buildPlace(place: FeaturedPlace) {
   await writeFile(join(dir_, 'terrain.bin'), Buffer.from(elev.buffer));
   await writeFile(
     join(dir_, 'meta.json'),
-    `${JSON.stringify({ width: n, height: n, cellSize: CELL, origin: [-half, -half], terrain: 'synthetic-streets', buildings: key ? 'gistda' : 'osm', builtAt: new Date().toISOString().slice(0, 10) }, null, 2)}\n`,
+    `${JSON.stringify({ width: n, height: n, cellSize: cell, origin: [-half, -half], terrain, buildings: key ? 'gistda' : 'osm', builtAt: new Date().toISOString().slice(0, 10) }, null, 2)}\n`,
   );
   console.log(
     `  ${buildings.length} buildings, ${roads.length} roads, ${water.length} water, ${pois.length} pois, ${rail.length} rail, ${sites.length} sites, ${stops.length} stops, zones: ${zones.map((z) => z.name).join(' / ')}`,

@@ -2,7 +2,13 @@ import type { HazardId } from '@jamlongpai/ui';
 import Link from 'next/link';
 import { featuredPlaces, placeHref } from '../../hazards';
 
-const NAME: Partial<Record<HazardId, string>> = { flood: 'น้ำท่วม', quake: 'แผ่นดินไหว', fire: 'ไฟไหม้' };
+const NAME: Partial<Record<HazardId, string>> = {
+  flood: 'น้ำท่วม',
+  quake: 'แผ่นดินไหว',
+  fire: 'ไฟไหม้',
+  wildfire: 'ไฟป่า',
+  tsunami: 'สึนามิ',
+};
 
 /** Switch between the hazards this place has a simulator for; hidden when it has only one. */
 export function HazardNav({ slug, current, className = '' }: { slug: string; current: HazardId; className?: string }) {

@@ -13,6 +13,8 @@ const EXPLORE: Record<Drill['hazard'], string> = {
   flood: 'ไปสำรวจน้ำท่วมแบบอิสระ',
   quake: 'ไปสำรวจแผ่นดินไหวแบบอิสระ',
   fire: 'ไปสำรวจไฟลามแบบอิสระ',
+  wildfire: 'ไปสำรวจไฟป่าแบบอิสระ',
+  tsunami: 'ไปสำรวจสึนามิแบบอิสระ',
 };
 
 /** The end of a drill: a level per score, every decision with why, and the numbers to call. */

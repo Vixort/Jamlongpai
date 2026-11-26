@@ -75,10 +75,3 @@ export const events: HazardEvent[] = [
     sourceName: 'กรมควบคุมมลพิษ',
   },
 ].map(toEvent);
-
-/** Lesson titles and reading time; the lessons themselves are not written yet. */
-export const lessons: [string, string][] = [
-  ['ทำไมกรุงเทพฯ น้ำท่วมง่าย ทั้งที่มีท่อระบายน้ำ', '5 นาที'],
-  ['ไฟป่าลามเร็วขึ้นเมื่อขึ้นเนินจริงไหม', '4 นาที'],
-  ['อยู่ตึกสูงตอนแผ่นดินไหว ควรทำอะไรก่อน', '6 นาที'],
-];

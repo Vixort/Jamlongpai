@@ -9,6 +9,7 @@ import { featuredPlaces, placeHref, statusLabel } from '../../hazards';
 
 const TILE: Record<string, { bg: string; bars: number[] }> = {
   'dindaeng-ratchathewi': { bg: '#1F5F8F', bars: [14, 24, 18, 30] },
+  'ladprao-wanghin': { bg: '#2F6F7A', bars: [12, 16, 13, 18] },
   'pathumwan-siam': { bg: '#2C6E9E', bars: [28, 20, 32, 16] },
   'doi-suthep': { bg: '#9A3412', bars: [8, 16, 26, 14] },
   patong: { bg: '#4C6B64', bars: [10, 14, 12, 18] },

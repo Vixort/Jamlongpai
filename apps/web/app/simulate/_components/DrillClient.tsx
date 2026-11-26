@@ -5,7 +5,16 @@ import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { LogoMark } from '../../_components/site/Logo';
-import { clockAt, drillFor, due, type FloodDrill } from '../_lib/drills';
+import {
+  clockAt,
+  drillChanges,
+  drillFor,
+  due,
+  type FloodDrill,
+  floodEffects,
+  jitterRain,
+  outcomeLine,
+} from '../_lib/drills';
 import { bodyLabel, initialState, type LoadedPlace, loadPlace, reducer, timelineEnd, toScenario } from '../_lib/model';
 import { STEP_H, useFloodTimeline } from '../_lib/useFloodTimeline';
 import { DrillDebrief } from './DrillDebrief';
@@ -27,9 +36,11 @@ export function DrillClient({ slug }: { slug: string }) {
   const drill = drillFor(slug) as FloodDrill;
   const [place, setPlace] = useState<LoadedPlace | null>(null);
   const [error, setError] = useState(false);
+  /** This play's rain: the drill's, varied a little on each play when the drill asks for it. */
+  const [rain, setRain] = useState(drill.storm.rain);
   const start = useMemo(
-    () => ({ ...initialState, ...drill.storm, tools: [], hours: 0, speed: 10, playing: false, preset: -1 }),
-    [drill],
+    () => ({ ...initialState, ...drill.storm, rain, tools: [], hours: 0, speed: 10, playing: false, preset: -1 }),
+    [drill, rain],
   );
   const [sim, dispatch] = useReducer(reducer, start);
   const [phase, setPhase] = useState<Phase>('intro');
@@ -58,9 +69,21 @@ export function DrillClient({ slug }: { slug: string }) {
     return sb;
   }, [place, start]);
 
-  const scenario = useMemo(() => toScenario(start), [start]);
+  // What the user did before the rain (cleared grates, a pump) changes the storm the model runs.
+  const effects = useMemo(() => floodEffects(drill, picks), [drill, picks]);
+  const scenario = useMemo(
+    () => toScenario({ ...start, drain: start.drain + effects.drain, tools: effects.tools }),
+    [start, effects],
+  );
+  // The comparison run: doing nothing if the user did something, else doing everything on offer.
+  const changes = drillChanges(drill);
+  const compare = useMemo(() => {
+    if (!changes) return null;
+    const other = effects.any ? { drain: 0, tools: [] } : floodEffects(drill, null);
+    return toScenario({ ...start, drain: start.drain + other.drain, tools: other.tools });
+  }, [changes, drill, effects.any, start]);
   const end = timelineEnd(start);
-  const timeline = useFloodTimeline(place, scenario, end);
+  const timeline = useFloodTimeline(place, scenario, end, compare);
   const frameIndex = Math.round(sim.hours / STEP_H);
   const dry = useMemo(() => (place ? new Float32Array(place.meta.width * place.meta.height) : null), [place]);
   const shown = timeline.frame(frameIndex) ?? dry;
@@ -111,29 +134,35 @@ export function DrillClient({ slug }: { slug: string }) {
 
   const chosen = useMemo(() => new Set(Object.values(picks).flat()), [picks]);
 
-  const begin = () => setPhase('running');
+  const begin = () => {
+    if (drill.rainJitter) setRain(jitterRain(drill));
+    setPhase('running');
+  };
 
   const choose = (ids: string[]) => {
     if (!event || !shown || !sandbox || !place) return;
     setPicks((p) => ({ ...p, [event.id]: ids }));
     const picked = event.choices.filter((c) => ids.includes(c.id));
     if (picked.some((c) => c.route)) {
-      const hospitals = place.city.pois.filter((p) => p.kind === 'hospital');
+      const to = drill.routeTo ?? { kind: 'hospital', name: 'โรงพยาบาล' };
+      const targets = place.city.pois.filter((p) => p.kind === to.kind);
       const r = sandbox.route(
         shown,
         [drill.home.x, drill.home.y],
-        hospitals.map((h) => [h.x, h.y]),
+        targets.map((h) => [h.x, h.y]),
         1.2,
       );
       setWalk(
         r
           ? {
               path: r.path,
-              name: hospitals[r.target]?.name ?? 'โรงพยาบาล',
+              name: targets[r.target]?.name
+                ? `${to.kind === 'station' ? 'สถานี' : ''}${targets[r.target]?.name}`
+                : to.name,
               lengthM: r.lengthM,
               maxCm: r.maxCm,
             }
-          : { path: null, name: '', lengthM: 0, maxCm: 0 },
+          : { path: null, name: to.name, lengthM: 0, maxCm: 0 },
       );
     }
     // Time spent while the storm is on lets the water keep rising.
@@ -153,6 +182,7 @@ export function DrillClient({ slug }: { slug: string }) {
     setPicks({});
     setWalk(null);
     setPhase('intro');
+    setRain(drill.storm.rain);
   };
 
   const night = drill.startClock + sim.hours >= DUSK;
@@ -174,6 +204,7 @@ export function DrillClient({ slug }: { slug: string }) {
             probe={{ ...drill.home, cm: homeCm }}
             probeLabel={drill.home.label}
             route={walk?.path ?? null}
+            tools={effects.tools}
           />
         ) : (
           <p className="flex h-full items-center justify-center text-[#C9D6D1]">
@@ -212,17 +243,26 @@ export function DrillClient({ slug }: { slug: string }) {
           >
             <span className="font-bold font-mono text-[18px]">{clock}</span>
             <span className="text-[14px] text-[#C9D6D1]">
-              {rainNow > 1 ? `ฝน ${Math.round(rainNow)} มม./ชม.` : 'ฝนหยุดแล้ว'}
+              {rainNow > 1 ? `ฝน ${Math.round(rainNow)} มม./ชม.` : sim.hours < 0.05 ? 'ฝนยังไม่ตก' : 'ฝนหยุดแล้ว'}
             </span>
             <span className="hidden text-[14px] sm:inline">
-              หน้าบ้าน <span className="font-mono font-semibold">{Math.round(homeCm)}</span> ซม. · {bodyLabel(homeCm)}
+              {drill.home.label} <span className="font-mono font-semibold">{Math.round(homeCm)}</span> ซม. ·{' '}
+              {bodyLabel(homeCm)}
             </span>
           </div>
         )}
       </header>
 
       {phase === 'done' ? (
-        <DrillDebrief drill={drill} picks={picks} chosen={chosen} walk={walk} slug={slug} onRestart={restart} />
+        <DrillDebrief
+          drill={drill}
+          picks={picks}
+          chosen={chosen}
+          walk={walk}
+          slug={slug}
+          onRestart={restart}
+          outcome={changes ? outcomeLine(drill, rain, effects.any, timeline.series, timeline.ghost) : null}
+        />
       ) : (
         <DrillPanel
           drill={drill}
@@ -233,8 +273,8 @@ export function DrillClient({ slug }: { slug: string }) {
           walk={walk}
           status={
             <>
-              น้ำหน้าบ้านตอนนี้ <span className="font-mono font-semibold text-ink">{Math.round(homeCm)}</span> ซม. (
-              {bodyLabel(homeCm)})
+              น้ำที่{drill.home.label}ตอนนี้ <span className="font-mono font-semibold text-ink">{Math.round(homeCm)}</span>{' '}
+              ซม. ({bodyLabel(homeCm)})
             </>
           }
           clock={clock}

@@ -38,6 +38,12 @@ export const hazardStyle: Partial<Record<HazardCard['id'], Style>> = {
     icon: 'M2 12h4l2-6 3 12 3-9 2 3h6',
     alt: 'ภาพประกอบ ตึกโยกไปมาจากแรงสั่น',
   },
+  tsunami: {
+    color: '#0E7490',
+    tint: '#D9EEF2',
+    icon: 'M2 17c3 0 3-2 6-2s3 2 6 2 3-2 6-2M3 12c2-5 8-7 12-4-3 0-5 2-5 4',
+    alt: 'ภาพประกอบ คลื่นยกตัวขึ้นจากทะเลเข้าหาชายหาด ที่สูงอยู่ด้านหลังเมือง',
+  },
   pm25: {
     color: '#5A534A',
     tint: '#E7E9EB',
@@ -125,6 +131,27 @@ export function HazardArt({ id }: { id: HazardCard['id'] }) {
             strokeWidth="1.6"
             fill="none"
           />
+        </>
+      )}
+      {id === 'tsunami' && (
+        <>
+          <path d="M0 108h96l40 10h144v12H0z" fill="#EADFC8" />
+          <path d="M200 118c20-34 46-62 80-74v74z" fill="#DCE6D2" />
+          <g {...ink}>
+            <path d="M96 108l40 10h144M200 118c20-34 46-62 80-74" />
+            <path d="M144 118V84h22v34M172 118V70h20v48M150 92h10M150 102h10M178 80h8M178 92h8M178 104h8" />
+            <path d="M246 70l6-10 6 10M252 60v-6" />
+          </g>
+          <g className="motion-safe:group-hover:animate-[jlpsurge_3.2s_ease-in_infinite] motion-safe:group-focus-within:animate-[jlpsurge_3.2s_ease-in_infinite]">
+            <path
+              d="M-10 108V84c18-26 52-34 72-18-16-2-28 6-28 18 10-6 22-2 26 6 10 0 18 4 24 18z"
+              fill="#0E7490"
+              fillOpacity=".55"
+              stroke="#0E7490"
+              strokeWidth="1.6"
+              strokeLinejoin="round"
+            />
+          </g>
         </>
       )}
       {id === 'pm25' && (

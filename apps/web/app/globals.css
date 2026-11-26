@@ -175,6 +175,16 @@ h3 {
     transform: translateX(-80px);
   }
 }
+@keyframes jlpsurge {
+  from {
+    transform: translateX(-40px);
+    opacity: 0.4;
+  }
+  to {
+    transform: translateX(70px);
+    opacity: 1;
+  }
+}
 @keyframes jlpdrift {
   from {
     transform: translateX(-30px);

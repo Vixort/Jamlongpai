@@ -3,13 +3,15 @@ import type { HazardId } from '@jamlongpai/ui';
 export type HazardStatus = 'ready' | 'soon' | 'planned';
 
 export interface HazardCard {
-  id: HazardId | 'wildfire';
+  id: HazardId;
   name: string;
   desc: string;
   place: string;
   status: HazardStatus;
   /** Where "ลองเลย" goes once ready. */
   href?: string;
+  /** Button text when it is not a simulator. */
+  cta?: string;
 }
 
 export const hazards: HazardCard[] = [
@@ -32,9 +34,18 @@ export const hazards: HazardCard[] = [
   {
     id: 'wildfire',
     name: 'ไฟป่า',
-    status: 'soon',
+    status: 'ready',
     place: 'ดอยสุเทพ เชียงใหม่',
-    desc: 'ไฟลามขึ้นเนินเร็วกว่าลงเนิน ลองเปลี่ยนทิศลมและความชื้นของเชื้อเพลิง',
+    href: '/simulate/doi-suthep/wildfire',
+    desc: 'ไฟลามขึ้นเนินเร็วกว่าลงเนินหลายเท่า บนภูเขาจริงจากดาวเทียม ลองเปลี่ยนฤดู ทิศลม และวาดแนวกันไฟ',
+  },
+  {
+    id: 'tsunami',
+    name: 'สึนามิ',
+    status: 'ready',
+    place: 'หาดป่าตอง ภูเก็ต',
+    href: '/simulate/patong/tsunami',
+    desc: 'คลื่นมาเป็นหลายลูกและลูกหลังมักใหญ่กว่า ลองเลือกขนาดคลื่น แล้วดูว่าเดินไปที่สูงทันไหมจากจุดที่คุณยืน',
   },
   {
     id: 'quake',
@@ -47,9 +58,11 @@ export const hazards: HazardCard[] = [
   {
     id: 'pm25',
     name: 'ฝุ่น PM2.5',
-    status: 'planned',
-    place: 'ทั่วกรุงเทพฯ',
-    desc: 'ฝุ่นสะสมเมื่ออากาศนิ่ง ดูว่าลมพัดฝุ่นจากแหล่งกำเนิดไปทางไหน',
+    status: 'ready',
+    place: 'ทั่วประเทศ',
+    href: '/learn/pm25',
+    cta: 'อ่านบทเรียน 5 นาที',
+    desc: 'ฝุ่นสะสมเมื่ออากาศนิ่ง รู้จักค่าที่ต้องระวัง แล้วลองเลือกวิธีป้องกันที่ได้ผล ทั้งหน้ากาก N95 การปิดบ้าน และเครื่องฟอกอากาศ',
   },
 ];
 
@@ -68,7 +81,7 @@ export interface FeaturedPlace {
   name: string;
   area: string;
   hazard: string;
-  hazardId: HazardCard['id'] | 'tsunami';
+  hazardId: HazardId;
   status: HazardStatus;
   /** Hazards this place has a simulation for. */
   hazards?: HazardId[];
@@ -80,11 +93,21 @@ export interface FeaturedPlace {
     sizeM: number;
     /** Where rain water collects first; the flood spreads from here. */
     lowSpot: { name: string; lat: number; lon: number };
+    /** Terrain cell size in metres (default 10). */
+    cell?: number;
+    /** Real ground from the Copernicus DEM; 'coast' also adds a sloping sea floor. */
+    dem?: 'hills' | 'coast';
   };
 }
 
 /** Path suffix of each hazard's simulator page; flood is the plain `/simulate/[slug]`. */
-const HAZARD_PATH: Partial<Record<HazardId, string>> = { flood: '', quake: '/quake', fire: '/fire' };
+const HAZARD_PATH: Partial<Record<HazardId, string>> = {
+  flood: '',
+  quake: '/quake',
+  fire: '/fire',
+  wildfire: '/wildfire',
+  tsunami: '/tsunami',
+};
 
 /**
  * Link to a place's simulator. Keeps `hazard` when the place has it, else opens the place's
@@ -125,6 +148,20 @@ export const featuredPlaces: FeaturedPlace[] = [
     },
   },
   {
+    slug: 'ladprao-wanghin',
+    name: 'ลาดพร้าว – วังหิน',
+    area: 'กรุงเทพฯ · ย่านบ้านและซอยลึก',
+    hazard: 'น้ำท่วมขัง · แผ่นดินไหว',
+    hazardId: 'flood',
+    status: 'ready',
+    hazards: ['flood', 'quake'],
+    model: {
+      center: { lat: 13.807, lon: 100.5915 },
+      sizeM: 1400,
+      lowSpot: { name: 'แยกลาดพร้าว–วังหิน', lat: 13.8031, lon: 100.5921 },
+    },
+  },
+  {
     slug: 'khlongtoei',
     name: 'ชุมชนคลองเตย',
     area: 'กรุงเทพฯ · ชุมชนบ้านไม้ริมท่าเรือ',
@@ -138,6 +175,36 @@ export const featuredPlaces: FeaturedPlace[] = [
       lowSpot: { name: 'ชุมชนคลองเตย', lat: 13.71, lon: 100.564 },
     },
   },
-  { slug: 'doi-suthep', name: 'ดอยสุเทพ', area: 'เชียงใหม่', hazard: 'ไฟป่า', hazardId: 'wildfire', status: 'soon' },
-  { slug: 'patong', name: 'หาดป่าตอง', area: 'ภูเก็ต', hazard: 'สึนามิ', hazardId: 'tsunami', status: 'planned' },
+  {
+    slug: 'doi-suthep',
+    name: 'ดอยสุเทพ',
+    area: 'เชียงใหม่ · ป่าบนเชิงดอย',
+    hazard: 'ไฟป่า',
+    hazardId: 'wildfire',
+    status: 'ready',
+    hazards: ['wildfire'],
+    model: {
+      center: { lat: 18.8, lon: 98.93 },
+      sizeM: 3000,
+      cell: 15,
+      dem: 'hills',
+      lowSpot: { name: 'วัดพระธาตุดอยสุเทพ', lat: 18.8049, lon: 98.9216 },
+    },
+  },
+  {
+    slug: 'patong',
+    name: 'หาดป่าตอง',
+    area: 'ภูเก็ต · ชายหาดและเมืองท่องเที่ยว',
+    hazard: 'สึนามิ',
+    hazardId: 'tsunami',
+    status: 'ready',
+    hazards: ['tsunami'],
+    model: {
+      center: { lat: 7.8945, lon: 98.297 },
+      sizeM: 3000,
+      cell: 15,
+      dem: 'coast',
+      lowSpot: { name: 'หาดป่าตอง', lat: 7.8945, lon: 98.2949 },
+    },
+  },
 ];

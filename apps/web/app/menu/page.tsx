@@ -6,12 +6,12 @@ import { LatestNews } from '../_components/news/NewsBlocks';
 import { NAV_ICONS, NavIcon } from '../_components/site/nav';
 import { SiteFooter } from '../_components/site/SiteFooter';
 import { SiteHeader } from '../_components/site/SiteHeader';
-import { lessons } from '../_home/content';
 import { HazardArt, hazardStyle } from '../_home/HazardArt';
 import { Rail } from '../_home/Rail';
 import { type Slide, Spotlight } from '../_home/Spotlight';
 import { requireUser } from '../_lib/auth/session';
 import { listEvents, listNews } from '../_lib/content';
+import { lessons } from '../(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from '../hazards';
 
 const FIRST_SIM = '/simulate/dindaeng-ratchathewi';
@@ -192,7 +192,7 @@ export default async function MenuPage() {
         {/* Everything below shares the page gutters. */}
         <div className="mx-auto flex w-full max-w-[1920px] flex-col gap-12 md:gap-14 md:px-8 xl:px-12">
           <nav aria-label="ทางลัด">
-            <ul className="grid grid-cols-5 gap-x-0.5 gap-y-4 px-2 md:px-0 lg:grid-cols-9">
+            <ul className="grid grid-cols-5 gap-x-0.5 gap-y-4 px-2 md:px-0 lg:grid-cols-10">
               {hazards.map((h) => (
                 <Shortcut
                   key={h.id}
@@ -287,7 +287,7 @@ export default async function MenuPage() {
             })}
           </Rail>
 
-          <Rail id="hazards" title="ภัยในแบบจำลอง" sub="แต่ละภัยเลือกพื้นที่ที่เกิดขึ้นได้จริง" cols={5}>
+          <Rail id="hazards" title="ภัยในแบบจำลอง" sub="แต่ละภัยเลือกพื้นที่ที่เกิดขึ้นได้จริง" cols={3}>
             {hazards.map((h) => {
               const st = hazardStyle[h.id];
               return (
@@ -312,7 +312,7 @@ export default async function MenuPage() {
                           href={h.href ?? FIRST_SIM}
                           className="mt-1 flex min-h-11 items-center justify-center rounded-full bg-primary font-semibold text-white no-underline hover:bg-primary-strong"
                         >
-                          ลองจำลองเลย
+                          {h.cta ?? 'ลองจำลองเลย'}
                         </Link>
                       )}
                     </div>
@@ -349,21 +349,29 @@ export default async function MenuPage() {
             ))}
           </Rail>
 
-          <Rail id="learn" title="บทเรียนสั้น" sub="อ่านจบใน 5 นาที ก่อนลองจำลอง" more={{ href: '/learn' }} cols={3}>
-            {lessons.map(([title, mins], i) => (
-              <li key={title}>
-                <Link href="/learn" className={card}>
-                  <div className="flex flex-1 items-start gap-4 px-4 py-4.5">
-                    <span className="flex size-11 flex-none items-center justify-center rounded-xl bg-primary-tint font-mono text-primary">
-                      0{i + 1}
-                    </span>
-                    <div className="flex flex-col gap-1.5">
-                      <h3 className="font-semibold text-[17px] leading-snug">{title}</h3>
-                      <span className="flex items-center gap-2 text-[14px] text-ink-2">
-                        {mins}
-                        <span className="rounded-full bg-[#ECE4D6] px-2 py-0.5 font-semibold text-[12px]">เร็วๆ นี้</span>
+          <Rail id="learn" title="บทเรียนสั้น" sub="อ่านจบใน 5 นาที ก่อนลองจำลอง" more={{ href: '/learn' }} cols={4}>
+            {lessons.map((l) => (
+              <li key={l.title}>
+                <Link href={l.href ?? '/learn'} className={card}>
+                  <div className="relative aspect-[16/9] overflow-hidden">
+                    <Image
+                      src={l.photo.src}
+                      alt={l.photo.alt}
+                      fill
+                      sizes="(min-width: 1280px) 30vw, (min-width: 640px) 50vw, 100vw"
+                      className="object-cover"
+                    />
+                  </div>
+                  <div className="flex flex-1 flex-col gap-1.5 px-4 py-4.5">
+                    <h3 className="font-semibold text-[17px] leading-snug">{l.title}</h3>
+                    <span className="flex items-center gap-2 text-[14px] text-ink-2">
+                      {l.mins}
+                      <span
+                        className={`rounded-full px-2 py-0.5 font-semibold text-[12px] ${l.href ? 'bg-[#DCEFE0] text-[#1E5A2E]' : 'bg-[#ECE4D6]'}`}
+                      >
+                        {l.href ? 'อ่านได้แล้ว' : 'เร็วๆ นี้'}
                       </span>
-                    </div>
+                    </span>
                   </div>
                 </Link>
               </li>

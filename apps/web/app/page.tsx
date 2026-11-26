@@ -3,12 +3,12 @@ import { PhotoCredit } from './_components/PhotoCredit';
 import { HeroHeader } from './_components/site/HeroHeader';
 import { SiteFooter } from './_components/site/SiteFooter';
 import { WaveDivider } from './_components/WaveDivider';
-import { lessons } from './_home/content';
 import { HazardArt, hazardStyle } from './_home/HazardArt';
 import { Hero } from './_home/Hero';
 import { PhotoBand, PhotoMosaic } from './_home/PhotoMosaic';
 import { listEvents } from './_lib/content';
 import { eventPhoto, hazardPhoto, photos } from './_lib/photos';
+import { lessons } from './(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from './hazards';
 
 /** The landing page for visitors who aren't signed in (signed-in visitors are sent to `/menu`).
@@ -96,7 +96,7 @@ export default async function Home() {
                 แต่ละภัยเลือกพื้นที่ที่เกิดขึ้นได้จริง ชี้หรือแตะการ์ดเพื่อดูสิ่งที่คุณจะได้เห็นในแบบจำลอง
               </p>
             </div>
-            <ul className="grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-4">
+            <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
               {hazards.map((h) => {
                 const st = hazardStyle[h.id];
                 const photo = hazardPhoto[h.id];
@@ -157,7 +157,7 @@ export default async function Home() {
                           href={h.href ?? '/simulate/dindaeng-ratchathewi'}
                           className="mt-1 flex min-h-11 items-center justify-center rounded-full bg-primary font-semibold text-white no-underline hover:bg-primary-strong"
                         >
-                          ลองจำลองเลย
+                          {h.cta ?? 'ลองจำลองเลย'}
                         </a>
                       )}
                     </div>
@@ -318,12 +318,22 @@ export default async function Home() {
             <p className="text-ink-body">อ่านจบใน 5 นาที เหมาะกับนักเรียน ครู และคนที่อยากเข้าใจภัยใกล้ตัว</p>
           </div>
           <ul className="flex flex-[1_1_520px] flex-col border-line border-b">
-            {lessons.map(([title, mins]) => (
-              <li key={title} className="flex items-center justify-between gap-4 border-line border-t py-4.5">
-                <span className="font-semibold">{title}</span>
+            {lessons.map((l) => (
+              <li key={l.title} className="flex items-center justify-between gap-4 border-line border-t py-4.5">
+                {l.href ? (
+                  <a href={l.href} className="font-semibold text-ink">
+                    {l.title}
+                  </a>
+                ) : (
+                  <span className="font-semibold">{l.title}</span>
+                )}
                 <span className="flex flex-none items-center gap-2 text-ink-2 text-[15px]">
-                  {mins}
-                  <span className="rounded-full bg-[#ECE4D6] px-2 py-0.5 font-semibold text-[13px]">เร็วๆ นี้</span>
+                  {l.mins}
+                  <span
+                    className={`rounded-full px-2 py-0.5 font-semibold text-[13px] ${l.href ? 'bg-[#DCEFE0] text-[#1E5A2E]' : 'bg-[#ECE4D6]'}`}
+                  >
+                    {l.href ? 'อ่านได้แล้ว' : 'เร็วๆ นี้'}
+                  </span>
                 </span>
               </li>
             ))}

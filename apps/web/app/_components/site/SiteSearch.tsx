@@ -2,7 +2,8 @@
 
 import { useRouter } from 'next/navigation';
 import { useId, useMemo, useRef, useState } from 'react';
-import { events, lessons } from '../../_home/content';
+import { events } from '../../_home/content';
+import { lessons } from '../../(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from '../../hazards';
 import { NavIcon } from './nav';
 
@@ -24,7 +25,7 @@ const INDEX: Hit[] = [
   })),
   ...hazards.map((h) => ({ label: h.name, sub: `ภัย · ${statusLabel[h.status]}`, href: `/#hz-${h.id}` })),
   ...events.map((e) => ({ label: e.title, sub: `ประวัติภัย · ${e.kind} · ${e.year}`, href: '/history' })),
-  ...lessons.map(([t, m]) => ({ label: t, sub: `บทเรียน · ${m}`, href: '/learn' })),
+  ...lessons.map((l) => ({ label: l.title, sub: `บทเรียน · ${l.mins}`, href: l.href ?? '/learn' })),
   { label: 'แจ้งจุดเสี่ยง', sub: 'ปักหมุดจุดเสี่ยงบนแผนที่ (สมาชิก)', href: '/report' },
   { label: 'ข่าวสาร', sub: 'ข่าวและประกาศ', href: '/news' },
 ];
