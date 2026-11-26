@@ -15,11 +15,12 @@ export function LogoMark({ size = 36, round = false }: { size?: number; round?: 
   );
 }
 
-export function Wordmark() {
+/** `onDark` for the landing page's dark hero. */
+export function Wordmark({ onDark = false }: { onDark?: boolean }) {
   return (
     <span className="flex flex-col leading-tight">
       <span className="font-bold font-display text-[21px]">จำลองภัย</span>
-      <span className="font-mono text-[12px] text-ink-2">JamLongPai</span>
+      <span className={`font-mono text-[12px] ${onDark ? 'text-[#CFE0DA]' : 'text-ink-2'}`}>JamLongPai</span>
     </span>
   );
 }

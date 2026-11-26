@@ -9,8 +9,8 @@ import { isActive, NavIcon, SITE_NAV } from './nav';
 import { SiteSearch } from './SiteSearch';
 import { useMe } from './useMe';
 
-/** "วันนี้" (the home page) first, then the main sections. */
-const TABS = [{ href: '/', label: 'วันนี้' }, ...SITE_NAV.map(({ href, label }) => ({ href, label }))];
+/** The main sections, after "วันนี้": the main menu for members, the landing page for visitors. */
+const SECTIONS = SITE_NAV.map(({ href, label }) => ({ href, label }));
 
 /**
  * One light header for every page except the full-screen simulator, in two rows like a news portal:
@@ -21,11 +21,12 @@ const TABS = [{ href: '/', label: 'วันนี้' }, ...SITE_NAV.map(({ hre
 export function SiteHeader() {
   const pathname = usePathname();
   const me = useMe();
+  const TABS = [{ href: me ? '/menu' : '/', label: 'วันนี้' }, ...SECTIONS];
   const tabOn = (href: string) => (href === '/' ? pathname === '/' : isActive(pathname, href));
 
   return (
     <header className="sticky top-0 z-30 border-line border-b bg-surface/95 backdrop-blur-md">
-      <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-4 px-4 pt-3 md:px-6 lg:pt-4">
+      <div className="mx-auto flex max-w-[1920px] items-center justify-between gap-4 px-4 pt-3 md:px-8 lg:pt-4 xl:px-12">
         <Link href="/" className="flex items-center gap-3 text-ink no-underline">
           <LogoMark />
           <Wordmark />
@@ -51,7 +52,7 @@ export function SiteHeader() {
           </MenuDrawer>
         </div>
       </div>
-      <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-6 md:px-6">
+      <div className="mx-auto flex max-w-[1920px] items-center justify-between gap-6 md:px-8 xl:px-12">
         <nav aria-label="หมวดหลัก" className="min-w-0 flex-1">
           <ul className="flex gap-1 overflow-x-auto px-2 [scrollbar-width:none] md:px-0 [&::-webkit-scrollbar]:hidden">
             {TABS.map((t) => {

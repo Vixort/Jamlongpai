@@ -8,11 +8,16 @@ import { Bloom, EffectComposer, N8AO, ToneMapping } from '@react-three/postproce
 import { ToneMappingMode } from 'postprocessing';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
+import type { FireCity, FireRun, TruckKind } from '../_lib/fire';
 import type { CityData, TerrainMeta } from '../_lib/model';
+import type { CityShake } from '../_lib/quake';
 import { buildBuildings, buildingMaterials } from './buildings';
+import { FireEffects } from './FireEffects';
+import { type FireUniforms, fireUniforms, patchFire, setFireData } from './fireShader';
 import { onPbrLoaded, pbr } from './pbr';
 import { fullFlags, type PerfFlags, PerfMeter, PerfPanel, PerfStore, perfEnabled } from './perf';
 import { buildProps, depthAt, type Instance, vehicleMatrices } from './props';
+import { patchQuake, type QuakeUniforms, quakeUniforms, setQuakeData, swayDir } from './quakeShader';
 import { AUTO_START, LADDER, liveQuality, type QualityPref, TIERS, type Tier } from './quality';
 import { buildStreets, buildTrees, grainTexture, groundTexture } from './streets';
 import { waterMaterial } from './water';
@@ -44,11 +49,40 @@ export interface CitySceneProps {
   cursor?: string;
   /** The point being probed, with the depth there. */
   probe?: { x: number; y: number; cm: number } | null;
+  /** Text before the depth in the probe's pin, e.g. "บ้านคุณ". */
+  probeLabel?: string;
   tools?: FloodTool[];
   /** Walk to safety from the probe, local metres. */
   route?: Pt[] | null;
   /** Graphics quality chosen by the user; 'auto' follows the measured frame rate. */
   quality?: QualityPref;
+  /** Earthquake: buildings sway and take their risk colour. */
+  quake?: QuakeView;
+  /** Community fire: houses burn, blacken and slump; flames and smoke on the roofs. */
+  fire?: FireView;
+  /** Hide the low-spot depth pin (it only makes sense for floods). */
+  noLowPin?: boolean;
+  /** A labelled pin, e.g. on the user's office; `h` = height of its foot, metres. */
+  marker?: { x: number; y: number; h: number; text: string } | null;
+  /** Start the camera close on this point (local metres) instead of over the whole city. */
+  focus?: Pt;
+}
+
+export interface QuakeView {
+  shake: CityShake;
+  /** Where the waves come from, degrees from north. */
+  bearing: number;
+  /** Read every frame, so shaking does not re-render React: strength 0–1 and colour 0–1. */
+  live: React.RefObject<{ env: number; mix: number }>;
+}
+
+export interface FireView {
+  fc: FireCity;
+  run: FireRun;
+  /** Read every frame: fire clock in minutes (−1 = not lit yet) and 0–1 tint of houses the hoses reach. */
+  live: React.RefObject<{ t: number; reach: number }>;
+  /** Colour the roads this engine can (green) and cannot (red) drive down; null hides them. */
+  truck?: TruckKind | null;
 }
 
 /**
@@ -123,22 +157,114 @@ function AutoQuality({ step, onStep, adjust }: { step: number; onStep: (s: numbe
 // City x (east) → three x, city y (north) → three -z.
 const toV = ([x, y]: Pt, h = 0) => new THREE.Vector3(x, h, -y);
 
-const SKY = '#0E1F1D';
-const NIGHT_SKY = '#060E0D';
+/** Sky colours: zenith, horizon (also the fog) and the table the model stands on. */
+interface SkyTone {
+  top: string;
+  horizon: string;
+  table: string;
+}
+const DAY: SkyTone = { top: '#86AFC6', horizon: '#DDE6E4', table: '#C4CAC2' };
+/** Heavy rain: low grey cloud. */
+const STORM: SkyTone = { top: '#66767C', horizon: '#A3ADAD', table: '#8F9792' };
+const NIGHT: SkyTone = { top: '#070F18', horizon: '#1B2833', table: '#121A20' };
+/** The homepage hero keeps the site's dark green so its text stays readable. */
+const HERO: SkyTone = { top: '#0B1A18', horizon: '#0E1F1D', table: '#0C1A18' };
+
+function skyTone(hero: boolean, night: boolean, rain: number): SkyTone {
+  if (hero) return HERO;
+  if (night) return NIGHT;
+  const t = Math.min(1, rain * 1.2);
+  const mix = (a: string, b: string) => `#${new THREE.Color(a).lerp(new THREE.Color(b), t).getHexString()}`;
+  return { top: mix(DAY.top, STORM.top), horizon: mix(DAY.horizon, STORM.horizon), table: mix(DAY.table, STORM.table) };
+}
+
+/** Depth of the cut-away ground under the city, metres. */
+const PLINTH = 45;
 
 function Buildings({
   city,
   hero,
   night,
   details,
+  quake,
+  fire,
 }: {
   city: CityData;
   hero: boolean;
   night: boolean;
   details: boolean;
+  quake?: QuakeView;
+  fire?: FireView;
 }) {
   const built = useMemo(() => buildBuildings(city), [city]);
-  const materials = useMemo(() => buildingMaterials(hero ? 0.6 : 0.4), [hero]);
+  const mode = quake ? 'quake' : fire ? 'fire' : null;
+  // One set of shader uniforms per hazard; every building material is patched with it.
+  const fx = useMemo<{ kind: 'quake'; u: QuakeUniforms } | { kind: 'fire'; u: FireUniforms } | null>(
+    () =>
+      mode === 'quake'
+        ? { kind: 'quake', u: quakeUniforms() }
+        : mode === 'fire'
+          ? { kind: 'fire', u: fireUniforms() }
+          : null,
+    [mode],
+  );
+  const materials = useMemo(() => {
+    const list = buildingMaterials(hero ? 0.6 : 0.4);
+    if (fx) for (const m of list) fx.kind === 'quake' ? patchQuake(m, fx.u) : patchFire(m, fx.u);
+    return list;
+  }, [hero, fx]);
+  // Small boxes on and around the buildings move with them; shadows too.
+  const extras = useMemo(() => {
+    const box = () => new THREE.MeshStandardMaterial({ roughness: 0.8 });
+    const depth = () => new THREE.MeshDepthMaterial({ depthPacking: THREE.RGBADepthPacking });
+    if (!fx) return { clutter: box(), detail: box(), depth: undefined, depthBox: undefined };
+    const patch = <M extends THREE.Material>(m: M, colour = true) =>
+      fx.kind === 'quake' ? patchQuake(m, fx.u, colour) : patchFire(m, fx.u, colour);
+    return {
+      clutter: patch(box()),
+      detail: patch(box()),
+      depth: patch(depth(), false),
+      depthBox: patch(depth(), false),
+    };
+  }, [fx]);
+  const invalidateNow = useThree((s) => s.invalidate);
+  useEffect(() => {
+    if (fx?.kind === 'quake' && quake) {
+      setQuakeData(fx.u, city, quake.shake);
+      fx.u.uDir.value.copy(swayDir(quake.bearing));
+    }
+    if (fx?.kind === 'fire' && fire) setFireData(fx.u, fire.fc, fire.run);
+    invalidateNow();
+  }, [fx, city, quake, fire, invalidateNow]);
+  // Building index per box, so each box sways with the building under it.
+  const clutterIdx = useMemo(
+    () =>
+      new THREE.InstancedBufferAttribute(
+        Float32Array.from(built.clutter, (c) => c.b),
+        1,
+      ),
+    [built],
+  );
+  const detailIdx = useMemo(
+    () =>
+      new THREE.InstancedBufferAttribute(
+        Float32Array.from(built.details, (c) => c.b),
+        1,
+      ),
+    [built],
+  );
+  useFrame(({ clock }) => {
+    if (fx?.kind === 'quake' && quake) {
+      const live = quake.live.current;
+      fx.u.uTime.value = clock.elapsedTime;
+      fx.u.uEnv.value = live?.env ?? 0;
+      fx.u.uMix.value = live?.mix ?? 0;
+    } else if (fx?.kind === 'fire' && fire) {
+      const live = fire.live.current;
+      fx.u.uTime.value = live?.t ?? -1;
+      fx.u.uReach.value = live?.reach ?? 0;
+    }
+  });
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
     // Night lights every window and shop that the textures mark as lit.
@@ -192,15 +318,37 @@ function Buildings({
   );
   return (
     <group>
-      <mesh geometry={built.geometry} material={materials} castShadow receiveShadow />
-      <instancedMesh ref={clutter} args={[undefined, undefined, built.clutter.length]} castShadow receiveShadow>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial roughness={0.8} />
+      <mesh
+        geometry={built.geometry}
+        material={materials}
+        customDepthMaterial={extras.depth}
+        castShadow
+        receiveShadow
+      />
+      <instancedMesh
+        ref={clutter}
+        args={[undefined, undefined, built.clutter.length]}
+        material={extras.clutter}
+        customDepthMaterial={extras.depthBox}
+        castShadow
+        receiveShadow
+      >
+        <boxGeometry args={[1, 1, 1]}>
+          <primitive object={clutterIdx} attach="attributes-aBld" />
+        </boxGeometry>
       </instancedMesh>
-      <instancedMesh ref={detail} args={[undefined, undefined, built.details.length]} visible={false} receiveShadow>
-        <boxGeometry args={[1, 1, 1]} />
-        <meshStandardMaterial roughness={0.8} />
+      <instancedMesh
+        ref={detail}
+        args={[undefined, undefined, built.details.length]}
+        material={extras.detail}
+        visible={false}
+        receiveShadow
+      >
+        <boxGeometry args={[1, 1, 1]}>
+          <primitive object={detailIdx} attach="attributes-aBld" />
+        </boxGeometry>
       </instancedMesh>
+      {fx?.kind === 'fire' && fire && <FireEffects city={city} fc={fire.fc} uniforms={fx.u} />}
     </group>
   );
 }
@@ -650,7 +798,15 @@ function ToolMarkers({ tools }: { tools: FloodTool[] }) {
 }
 
 /** The probe pin and the walk to safety from it. */
-function ProbeMarker({ probe, route }: { probe: { x: number; y: number; cm: number }; route?: Pt[] | null }) {
+function ProbeMarker({
+  probe,
+  route,
+  label,
+}: {
+  probe: { x: number; y: number; cm: number };
+  route?: Pt[] | null;
+  label?: string;
+}) {
   const v = toV([probe.x, probe.y]);
   const pts = useMemo(() => (route && route.length > 1 ? route.map((p) => toV(p, 2.5)) : null), [route]);
   const endV = pts?.[pts.length - 1];
@@ -666,6 +822,7 @@ function ProbeMarker({ probe, route }: { probe: { x: number; y: number; cm: numb
       <Html position={[v.x, 40, v.z]} center pointerEvents="none" zIndexRange={[6, 0]}>
         <div className="pointer-events-none flex flex-col items-center">
           <span className="whitespace-nowrap rounded-full bg-[#4B8CC4] px-3 py-1 font-bold text-sm text-white">
+            {label && `${label} `}
             <span className="font-mono">{Math.round(probe.cm)}</span> ซม.
           </span>
           <span className="h-9 w-0.5 bg-[#4B8CC4]" />
@@ -673,6 +830,64 @@ function ProbeMarker({ probe, route }: { probe: { x: number; y: number; cm: numb
         </div>
       </Html>
     </group>
+  );
+}
+
+/** Roads a fire engine can drive down (green) and those too narrow (red), as flat strips. */
+function TruckRoads({ city, ok }: { city: CityData; ok: boolean[] }) {
+  const geo = useMemo(() => {
+    const pos: number[] = [];
+    const col: number[] = [];
+    const good = new THREE.Color('#3FBF6A');
+    const bad = new THREE.Color('#E0483E');
+    city.roads.forEach((r, ri) => {
+      if (r.e || r.k === 'motorway') return;
+      const c = ok[ri] ? good : bad;
+      const half = Math.max(1.2, r.w / 2) * 0.7;
+      for (let s = 1; s < r.c.length; s++) {
+        const [ax, ay] = r.c[s - 1] as Pt;
+        const [bx, by] = r.c[s] as Pt;
+        const len = Math.hypot(bx - ax, by - ay) || 1;
+        const nx = (-(by - ay) / len) * half;
+        const ny = ((bx - ax) / len) * half;
+        const quad: Pt[] = [
+          [ax + nx, ay + ny],
+          [ax - nx, ay - ny],
+          [bx - nx, by - ny],
+          [bx + nx, by + ny],
+        ];
+        for (const k of [0, 1, 2, 0, 2, 3]) {
+          const [x, y] = quad[k] as Pt;
+          pos.push(x, 0.6, -y);
+          col.push(c.r, c.g, c.b);
+        }
+      }
+    });
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    return g;
+  }, [city, ok]);
+  useEffect(() => () => geo.dispose(), [geo]);
+  return (
+    <mesh geometry={geo} renderOrder={1}>
+      <meshBasicMaterial vertexColors transparent opacity={0.85} depthWrite={false} side={THREE.DoubleSide} />
+    </mesh>
+  );
+}
+
+function Marker({ marker }: { marker: NonNullable<CitySceneProps['marker']> }) {
+  const v = toV([marker.x, marker.y]);
+  return (
+    <Html position={[v.x, marker.h + 6, v.z]} center pointerEvents="none" zIndexRange={[6, 0]}>
+      <div className="pointer-events-none flex -translate-y-1/2 flex-col items-center">
+        <span className="whitespace-nowrap rounded-full bg-[#4B8CC4] px-3 py-1 font-bold text-sm text-white">
+          {marker.text}
+        </span>
+        <span className="h-9 w-0.5 bg-[#4B8CC4]" />
+        <span className="size-2.5 rounded-full bg-[#4B8CC4]" />
+      </div>
+    </Html>
   );
 }
 
@@ -713,19 +928,20 @@ function Rain({ intensity, size }: { intensity: number; size: number }) {
 }
 
 /** Aim at the low spot; back off on narrow (portrait) screens so the flood stays in view. */
-function CameraRig({ target }: { target: THREE.Vector3 }) {
+function CameraRig({ target, close = false }: { target: THREE.Vector3; close?: boolean }) {
   const camera = useThree((s) => s.camera);
   const controls = useThree((s) => s.controls) as unknown as { target: THREE.Vector3; update: () => void } | null;
   const aspect = useThree((s) => s.size.width / Math.max(1, s.size.height));
   const invalidate = useThree((s) => s.invalidate);
   useEffect(() => {
-    const k = aspect < 1 ? 1.7 : aspect < 1.4 ? 1.25 : 1;
-    const t = new THREE.Vector3(target.x * 0.6, 0, target.z * 0.6);
+    // Close: frame one building; otherwise the whole city, leaning towards the target.
+    const k = (aspect < 1 ? 1.7 : aspect < 1.4 ? 1.25 : 1) * (close ? 0.5 : 1);
+    const t = close ? new THREE.Vector3(target.x, 0, target.z) : new THREE.Vector3(target.x * 0.6, 0, target.z * 0.6);
     camera.position.set(t.x + 520 * k, 640 * k, t.z + 740 * k);
     controls?.target.copy(t);
     controls?.update();
     invalidate();
-  }, [camera, controls, aspect, target.x, target.z, invalidate]);
+  }, [camera, controls, aspect, target.x, target.z, close, invalidate]);
   return null;
 }
 
@@ -812,6 +1028,143 @@ function Sky({ hero, night }: { hero: boolean; night: boolean }) {
         scale={120}
       />
     </Environment>
+  );
+}
+
+/**
+ * A gradient dome round the camera: blue-grey overhead fading to a pale haze at the horizon, the
+ * same colour as the fog, so the far table and the sky meet without a line.
+ */
+function SkyDome({ tone }: { tone: SkyTone }) {
+  const mesh = useRef<THREE.Mesh>(null);
+  const material = useMemo(
+    () =>
+      new THREE.ShaderMaterial({
+        uniforms: { uTop: { value: new THREE.Color() }, uHorizon: { value: new THREE.Color() } },
+        vertexShader: `
+          varying vec3 vDir;
+          void main() {
+            vDir = position;
+            gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+          }`,
+        fragmentShader: `
+          uniform vec3 uTop;
+          uniform vec3 uHorizon;
+          varying vec3 vDir;
+          void main() {
+            float h = normalize(vDir).y;
+            gl_FragColor = vec4(mix(uHorizon, uTop, pow(clamp(h, 0.0, 1.0), 0.55)), 1.0);
+            #include <tonemapping_fragment>
+            #include <colorspace_fragment>
+          }`,
+        side: THREE.BackSide,
+        depthWrite: false,
+        fog: false,
+      }),
+    [],
+  );
+  useEffect(() => () => material.dispose(), [material]);
+  const invalidate = useThree((s) => s.invalidate);
+  useEffect(() => {
+    (material.uniforms.uTop as THREE.IUniform<THREE.Color>).value.set(tone.top);
+    (material.uniforms.uHorizon as THREE.IUniform<THREE.Color>).value.set(tone.horizon);
+    invalidate();
+  }, [material, tone.top, tone.horizon, invalidate]);
+  // Follows the camera so the dome is always inside the far plane.
+  useFrame(({ camera }) => mesh.current?.position.copy(camera.position));
+  return (
+    <mesh ref={mesh} material={material} renderOrder={-1} frustumCulled={false}>
+      <sphereGeometry args={[4000, 32, 16]} />
+    </mesh>
+  );
+}
+
+/** The ground under Bangkok, top down: fill, soft clay, stiff clay, sand. Fractions of the depth. */
+const STRATA: [number, string][] = [
+  [0.06, '#4E4B46'],
+  [0.42, '#6F7873'],
+  [0.74, '#8A6D4D'],
+  [1, '#B19870'],
+];
+
+function soilTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 128;
+  const g = c.getContext('2d') as CanvasRenderingContext2D;
+  let y0 = 0;
+  for (const [end, color] of STRATA) {
+    g.fillStyle = color;
+    g.fillRect(0, y0, c.width, end * c.height - y0 + 1);
+    y0 = end * c.height;
+  }
+  // Speckle and faint bedding lines so the layers read as earth, not paint.
+  let seed = 7;
+  const rnd = () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+  for (let i = 0; i < 2400; i++) {
+    g.fillStyle = rnd() < 0.5 ? 'rgba(0,0,0,0.08)' : 'rgba(255,255,255,0.06)';
+    g.fillRect(rnd() * c.width, rnd() * c.height, 1 + rnd() * 3, 1);
+  }
+  g.fillStyle = 'rgba(0,0,0,0.25)';
+  for (const [end] of STRATA.slice(0, -1)) g.fillRect(0, end * c.height - 1, c.width, 1);
+  const t = new THREE.CanvasTexture(c);
+  t.wrapS = THREE.RepeatWrapping;
+  t.colorSpace = THREE.SRGBColorSpace;
+  return t;
+}
+
+/** A soft dark square that fades out, for the model's shadow on the table. */
+function shadowTexture(): THREE.CanvasTexture {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d') as CanvasRenderingContext2D;
+  // Used as an alpha map, which reads the green channel: white = solid, clear = none.
+  g.filter = 'blur(12px)';
+  g.fillStyle = '#FFF';
+  g.fillRect(28, 28, 72, 72);
+  return new THREE.CanvasTexture(c);
+}
+
+/**
+ * The city as a model on a table: the map stops at a clean edge, the cut face shows the soil
+ * underneath, and the block sits on a pale table that fades into the haze.
+ */
+function Plinth({ size, tone }: { size: number; tone: SkyTone }) {
+  const tex = useMemo(() => {
+    const soil = soilTexture();
+    soil.repeat.set(size / 180, 1);
+    return { soil, shadow: shadowTexture() };
+  }, [size]);
+  useEffect(
+    () => () => {
+      tex.soil.dispose();
+      tex.shadow.dispose();
+    },
+    [tex],
+  );
+  const table = useRef<THREE.Mesh>(null);
+  // The table is endless: it slides with the camera and fog hides its far side.
+  useFrame(({ camera }) => {
+    if (table.current) table.current.position.set(camera.position.x, -PLINTH - 0.5, camera.position.z);
+  });
+  return (
+    <group>
+      <mesh position-y={-PLINTH / 2 - 0.15}>
+        <boxGeometry args={[size, PLINTH, size]} />
+        <meshStandardMaterial map={tex.soil} roughness={1} />
+      </mesh>
+      <mesh rotation-x={-Math.PI / 2} position-y={-PLINTH - 0.3} renderOrder={-1}>
+        <planeGeometry args={[size * 1.8, size * 1.8]} />
+        <meshBasicMaterial color="#000" alphaMap={tex.shadow} transparent opacity={0.35} depthWrite={false} />
+      </mesh>
+      <mesh ref={table} rotation-x={-Math.PI / 2} renderOrder={-1}>
+        <circleGeometry args={[9000, 48]} />
+        <meshBasicMaterial color={tone.table} />
+      </mesh>
+    </group>
   );
 }
 
@@ -915,7 +1268,22 @@ function Sun({ size, hero, night, mapSize }: { size: number; hero: boolean; nigh
 
 export default function CityScene(props: CitySceneProps) {
   const { city, meta, depth, depthVersion, barrier, rain, peakCm, reducedMotion, zoomRef } = props;
-  const { variant = 'explore', label = 'น้ำลึกสุด', night = false, onPick, cursor, probe, tools, route } = props;
+  const {
+    variant = 'explore',
+    label = 'น้ำลึกสุด',
+    night = false,
+    onPick,
+    cursor,
+    probe,
+    probeLabel,
+    tools,
+    route,
+    quake,
+    fire,
+    noLowPin = false,
+    marker,
+    focus,
+  } = props;
   const { quality: pref = 'auto' } = props;
   // A click, not the end of a drag to turn the camera.
   const pick = useCallback(
@@ -930,7 +1298,7 @@ export default function CityScene(props: CitySceneProps) {
   // `?perf=1`: the performance lab overrides the tiers with its own switches and keeps drawing.
   const [perf] = useState(() => (!hero && perfEnabled() ? new PerfStore() : null));
   const [pf, setPf] = useState<PerfFlags>(fullFlags);
-  const animating = perf ? true : (rain > 0 || hero) && !reducedMotion;
+  const animating = perf ? true : (rain > 0 || hero || !!quake || !!fire) && !reducedMotion;
   const [step, setStep] = useState(AUTO_START);
   const rung = LADDER[step] ?? { tier: 'medium' as const, dpr: 1 };
   const quality = pref === 'auto' ? rung.tier : pref;
@@ -961,7 +1329,7 @@ export default function CityScene(props: CitySceneProps) {
   // Never more pixels than the screen has; fewer on the low tiers.
   const [screenDpr] = useState(() => (typeof window === 'undefined' ? 1 : window.devicePixelRatio || 1));
   const dpr = perf ? tier.dpr : Math.min(screenDpr, pref === 'auto' ? rung.dpr : tier.dpr);
-  const bg = night ? NIGHT_SKY : SKY;
+  const tone = skyTone(hero, night, rain);
   const low = toV([city.lowSpot.x, city.lowSpot.y]);
 
   return (
@@ -977,10 +1345,15 @@ export default function CityScene(props: CitySceneProps) {
         aria-hidden="true"
         style={hero ? { pointerEvents: 'none' } : cursor ? { cursor } : undefined}
       >
-        <color attach="background" args={[bg]} />
+        <color attach="background" args={[tone.horizon]} />
         {/* Heavier rain = thicker haze: the far edge of the city fades sooner. */}
-        <fog attach="fog" args={hero ? [bg, 1500, 3400] : [bg, 1500 - rain * 500, 3300 - rain * 900]} />
+        <fog
+          attach="fog"
+          args={hero ? [tone.horizon, 1500, 3400] : [tone.horizon, 1700 - rain * 500, 3600 - rain * 900]}
+        />
         <Sky hero={hero} night={night} />
+        <SkyDome tone={tone} />
+        <Plinth size={city.sizeM} tone={tone} />
         <hemisphereLight
           args={
             night ? ['#33465E', '#0A1214', 0.35] : hero ? ['#FFF3E2', '#1B2C29', 0.9] : ['#E6F1EC', '#0E1F1D', 0.85]
@@ -994,7 +1367,14 @@ export default function CityScene(props: CitySceneProps) {
         <group onClick={onPick ? pick : undefined}>
           <Ground city={city} trees={tier.trees} plain={tier.plainGround} />
           {(!perf || pf.buildings) && (
-            <Buildings city={city} hero={hero} night={night} details={tier.details && !hero} />
+            <Buildings
+              city={city}
+              hero={hero}
+              night={night}
+              details={tier.details && !hero}
+              quake={quake}
+              fire={fire}
+            />
           )}
           {(!perf || pf.water) && (
             <Water
@@ -1012,21 +1392,25 @@ export default function CityScene(props: CitySceneProps) {
           <StreetLife city={city} meta={meta} depth={depth} depthVersion={depthVersion} night={night} />
         )}
         {barrier && <Barrier line={city.barrier} />}
+        {fire?.truck && <TruckRoads city={city} ok={fire.fc.roadOk[fire.truck]} />}
         {tools && tools.length > 0 && <ToolMarkers tools={tools} />}
-        {probe && <ProbeMarker probe={probe} route={route} />}
+        {probe && <ProbeMarker probe={probe} route={route} label={probeLabel} />}
         {animating && rain > 0 && (!perf || pf.rain) && <Rain intensity={rain} size={city.sizeM} />}
         {!hero && (!perf || pf.landmarks) && <Landmarks city={city} />}
-        <Html position={[low.x, 70, low.z]} center pointerEvents="none" zIndexRange={[5, 0]}>
-          <div className="pointer-events-none flex flex-col items-center">
-            <span
-              className={`whitespace-nowrap rounded-full bg-accent font-bold text-[#1A1206] ${hero ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-base'}`}
-            >
-              {label} <span className="font-mono">{peakCm}</span> ซม.
-            </span>
-            <span className={`w-0.5 bg-accent ${hero ? 'h-10' : 'h-14'}`} />
-            <span className="size-3 rounded-full bg-accent outline-[5px] outline-[rgba(232,155,45,0.3)] outline-solid" />
-          </div>
-        </Html>
+        {marker && <Marker marker={marker} />}
+        {!noLowPin && (
+          <Html position={[low.x, 70, low.z]} center pointerEvents="none" zIndexRange={[5, 0]}>
+            <div className="pointer-events-none flex flex-col items-center">
+              <span
+                className={`whitespace-nowrap rounded-full bg-accent font-bold text-[#1A1206] ${hero ? 'px-3 py-1.5 text-sm' : 'px-4 py-2 text-base'}`}
+              >
+                {label} <span className="font-mono">{peakCm}</span> ซม.
+              </span>
+              <span className={`w-0.5 bg-accent ${hero ? 'h-10' : 'h-14'}`} />
+              <span className="size-3 rounded-full bg-accent outline-[5px] outline-[rgba(232,155,45,0.3)] outline-solid" />
+            </div>
+          </Html>
+        )}
         {hero ? (
           <HeroRig target={low} reducedMotion={reducedMotion} />
         ) : (
@@ -1041,7 +1425,7 @@ export default function CityScene(props: CitySceneProps) {
               screenSpacePanning={false}
             />
             {zoomRef && <Zoom zoomRef={zoomRef} />}
-            <CameraRig target={low} />
+            <CameraRig target={focus ? toV(focus) : low} close={!!focus} />
           </>
         )}
       </Canvas>

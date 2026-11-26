@@ -1,4 +1,5 @@
 import type { CityInput, FloodTool, RainPattern, RainScenario } from '@jamlongpai/sim-core';
+import { clipCity } from './clip';
 
 /** city.json as written by scripts/build-city.mts. */
 export interface CityData extends CityInput {
@@ -45,7 +46,7 @@ export async function loadPlace(slug: string, signal?: AbortSignal): Promise<Loa
     fetch(`${base}/meta.json`, { signal }).then((r) => r.json() as Promise<TerrainMeta>),
     fetch(`${base}/terrain.bin`, { signal }).then((r) => r.arrayBuffer()),
   ]);
-  return { city, meta, elevation: new Float32Array(terrain) };
+  return { city: clipCity(city), meta, elevation: new Float32Array(terrain) };
 }
 
 export interface SimState {

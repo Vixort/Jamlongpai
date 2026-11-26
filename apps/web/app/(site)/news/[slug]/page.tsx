@@ -31,7 +31,7 @@ export default async function NewsArticle({ params }: { params: Promise<{ slug: 
   const more = (await listNews(4)).filter((x) => x.slug !== n.slug).slice(0, 3);
 
   return (
-    <div className="flex flex-col gap-14 px-4 py-8 md:px-6 md:py-12">
+    <div className="flex flex-col gap-14 px-4 py-8 md:px-8 md:py-12 xl:px-12">
       <article className="mx-auto flex w-full max-w-[760px] flex-col gap-5">
         <nav aria-label="เส้นทาง" className="text-[15px]">
           <Link href="/news" className="font-semibold text-primary no-underline hover:underline">
@@ -86,7 +86,7 @@ export default async function NewsArticle({ params }: { params: Promise<{ slug: 
       </article>
 
       {more.length > 0 && (
-        <section aria-labelledby="more-h" className="mx-auto flex w-full max-w-[1240px] flex-col gap-4">
+        <section aria-labelledby="more-h" className="mx-auto flex w-full max-w-[1920px] flex-col gap-4">
           <h2 id="more-h" className="font-bold text-[22px]">
             ข่าวอื่นๆ
           </h2>

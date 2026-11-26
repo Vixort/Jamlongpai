@@ -12,7 +12,7 @@ export const revalidate = 300;
 export default async function NewsPage() {
   const [lead, ...rest] = await listNews();
   return (
-    <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-8 px-4 py-10 md:px-6 md:py-14">
+    <div className="mx-auto flex w-full max-w-[1920px] flex-col gap-8 px-4 py-10 md:px-8 md:py-14 xl:px-12">
       <div className="flex flex-col gap-2">
         <h1 className="text-balance font-bold text-[30px] md:text-[38px]">ข่าวสาร</h1>
         <p className="max-w-[40em] text-ink-body">ข่าวและประกาศจากทีมจำลองภัย ทุกเรื่องระบุแหล่งที่มา และรูปทุกรูปมีเครดิต</p>

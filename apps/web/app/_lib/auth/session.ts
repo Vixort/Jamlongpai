@@ -89,7 +89,12 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
 /** For member pages: the signed-in person, or a redirect to sign in that comes back to `from`. */
 export async function requireUser(from: string): Promise<CurrentUser> {
   const user = await getCurrentUser();
-  if (!user) redirect(`/login?next=${encodeURIComponent(from)}`);
+  if (!user) {
+    // A cookie that no longer matches a session (expired, signed out elsewhere): clear it first, or
+    // the proxy would keep sending this visitor from `/` to `/menu`.
+    if ((await cookies()).has(SESSION_COOKIE)) redirect(`/api/session/expired?next=${encodeURIComponent(from)}`);
+    redirect(`/login?next=${encodeURIComponent(from)}`);
+  }
   return user;
 }
 

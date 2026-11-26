@@ -8,6 +8,8 @@ export interface HazardCard {
   desc: string;
   place: string;
   status: HazardStatus;
+  /** Where "ลองเลย" goes once ready. */
+  href?: string;
 }
 
 export const hazards: HazardCard[] = [
@@ -16,14 +18,16 @@ export const hazards: HazardCard[] = [
     name: 'น้ำท่วมขังในเมือง',
     status: 'ready',
     place: 'กลางกรุงเทพฯ',
+    href: '/simulate/dindaeng-ratchathewi',
     desc: 'ฝนตกเกินกว่าท่อระบายรับไหว น้ำจะไหลไปรวมที่ต่ำ ลองวางคันกั้นน้ำแล้วดูว่าน้ำเปลี่ยนทางอย่างไร',
   },
   {
     id: 'fire',
     name: 'ไฟไหม้ชุมชน',
-    status: 'soon',
-    place: 'ชุมชนแออัดในกรุงเทพฯ',
-    desc: 'ไฟลามระหว่างบ้านที่อยู่ชิดกันตามทิศลม และดูว่ารถดับเพลิงเข้าถึงได้หรือไม่',
+    status: 'ready',
+    place: 'ชุมชนคลองเตย',
+    href: '/simulate/khlongtoei/fire',
+    desc: 'ไฟลามระหว่างบ้านไม้ที่อยู่ชิดกันตามทิศลม ลองเปลี่ยนลม ฤดู และขนาดรถดับเพลิง แล้วดูว่ารถเข้าซอยไหนได้บ้าง',
   },
   {
     id: 'wildfire',
@@ -35,9 +39,10 @@ export const hazards: HazardCard[] = [
   {
     id: 'quake',
     name: 'แผ่นดินไหว',
-    status: 'planned',
-    place: 'กรุงเทพฯ และภาคตะวันตก',
-    desc: 'แรงสั่นจากรอยเลื่อนส่งผลต่ออาคารแต่ละแบบต่างกัน ดูว่าตึกไหนเสี่ยง',
+    status: 'ready',
+    place: 'กลางกรุงเทพฯ',
+    href: '/simulate/pathumwan-siam/quake',
+    desc: 'แผ่นดินไหวไกลถึงเมียนมาก็ทำให้ตึกสูงในกรุงเทพฯ โยกแรงได้ ลองเลือกรอยเลื่อนแล้วดูว่าตึกไหนโยกแรงและเพราะอะไร',
   },
   {
     id: 'pm25',
@@ -65,6 +70,8 @@ export interface FeaturedPlace {
   hazard: string;
   hazardId: HazardCard['id'] | 'tsunami';
   status: HazardStatus;
+  /** Hazards this place has a simulation for. */
+  hazards?: HazardId[];
   /** Only for places with a prebuilt city model (`pnpm build:city`). */
   model?: {
     /** Centre of the square model area, WGS84. */
@@ -76,14 +83,27 @@ export interface FeaturedPlace {
   };
 }
 
+/** Path suffix of each hazard's simulator page; flood is the plain `/simulate/[slug]`. */
+const HAZARD_PATH: Partial<Record<HazardId, string>> = { flood: '', quake: '/quake', fire: '/fire' };
+
+/**
+ * Link to a place's simulator. Keeps `hazard` when the place has it, else opens the place's
+ * first hazard (Khlong Toei has fire only, so it never lands on a flood page it does not have).
+ */
+export function placeHref(p: FeaturedPlace, hazard?: HazardId): string {
+  const h = hazard && p.hazards?.includes(hazard) ? hazard : (p.hazards?.[0] ?? 'flood');
+  return `/simulate/${p.slug}${HAZARD_PATH[h] ?? ''}`;
+}
+
 export const featuredPlaces: FeaturedPlace[] = [
   {
     slug: 'dindaeng-ratchathewi',
     name: 'ดินแดง – ราชเทวี',
     area: 'กรุงเทพฯ · รอบอนุสาวรีย์ชัยฯ',
-    hazard: 'น้ำท่วมขัง',
+    hazard: 'น้ำท่วมขัง · แผ่นดินไหว',
     hazardId: 'flood',
     status: 'ready',
+    hazards: ['flood', 'quake'],
     model: {
       center: { lat: 13.7655, lon: 100.544 },
       sizeM: 1400,
@@ -94,13 +114,28 @@ export const featuredPlaces: FeaturedPlace[] = [
     slug: 'pathumwan-siam',
     name: 'ปทุมวัน – สยาม',
     area: 'กรุงเทพฯ · ย่านการค้าใจกลางเมือง',
-    hazard: 'น้ำท่วมขัง',
+    hazard: 'น้ำท่วมขัง · แผ่นดินไหว',
     hazardId: 'flood',
     status: 'ready',
+    hazards: ['flood', 'quake'],
     model: {
       center: { lat: 13.7462, lon: 100.532 },
       sizeM: 1400,
       lowSpot: { name: 'แยกปทุมวัน', lat: 13.7467, lon: 100.529 },
+    },
+  },
+  {
+    slug: 'khlongtoei',
+    name: 'ชุมชนคลองเตย',
+    area: 'กรุงเทพฯ · ชุมชนบ้านไม้ริมท่าเรือ',
+    hazard: 'ไฟไหม้ชุมชน',
+    hazardId: 'fire',
+    status: 'ready',
+    hazards: ['fire'],
+    model: {
+      center: { lat: 13.71, lon: 100.564 },
+      sizeM: 1000,
+      lowSpot: { name: 'ชุมชนคลองเตย', lat: 13.71, lon: 100.564 },
     },
   },
   { slug: 'doi-suthep', name: 'ดอยสุเทพ', area: 'เชียงใหม่', hazard: 'ไฟป่า', hazardId: 'wildfire', status: 'soon' },

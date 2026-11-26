@@ -3,7 +3,9 @@ import { notFound } from 'next/navigation';
 import { featuredPlaces } from '../../hazards';
 import { SimulateClient } from '../_components/SimulateClient';
 
-const ready = featuredPlaces.filter((p) => p.status === 'ready' && p.model);
+const ready = featuredPlaces.filter(
+  (p) => p.status === 'ready' && p.model && (p.hazards ?? ['flood']).includes('flood'),
+);
 
 export function generateStaticParams() {
   return ready.map((p) => ({ slug: p.slug }));

@@ -24,7 +24,7 @@ export function ControlBand({
 
   return (
     <div className="relative z-10 -mt-6 rounded-t-[26px] bg-surface px-4 pt-4 pb-5 shadow-[0_-12px_32px_rgba(0,0,0,0.18)] md:px-8">
-      <div className="mx-auto grid max-w-[1240px] grid-cols-[auto_1fr] items-center gap-x-4 gap-y-3 lg:grid-cols-[auto_minmax(220px,300px)_1fr_auto]">
+      <div className="mx-auto grid max-w-[1920px] grid-cols-[auto_1fr] items-center gap-x-4 gap-y-3 lg:grid-cols-[auto_minmax(220px,300px)_1fr_auto]">
         <button
           type="button"
           onClick={() => dispatch({ type: 'togglePlay' })}
@@ -128,7 +128,7 @@ export function ControlBand({
       </div>
       <p
         aria-live="polite"
-        className={`mx-auto mt-3 flex w-fit max-w-[1240px] items-center gap-2 rounded-full px-4 py-1.5 font-semibold text-[15px] ${toneClass}`}
+        className={`mx-auto mt-3 flex w-fit max-w-[1920px] items-center gap-2 rounded-full px-4 py-1.5 font-semibold text-[15px] ${toneClass}`}
       >
         <span aria-hidden="true" className="size-2 rounded-full bg-current" />
         {status.text}

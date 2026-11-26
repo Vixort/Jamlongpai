@@ -44,7 +44,7 @@ export function AnalysisSection({
 
   return (
     <section aria-labelledby="analysis-h" className="bg-[#0E1F1D] px-4 py-12 text-[#F2F6F4] md:px-8 md:py-16">
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-8">
+      <div className="mx-auto flex max-w-[1920px] flex-col gap-8">
         <header className="flex flex-col gap-1">
           <h2 id="analysis-h" className="font-bold text-[26px] text-white md:text-[32px]">
             วิเคราะห์ผล

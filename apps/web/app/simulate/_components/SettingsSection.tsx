@@ -84,7 +84,7 @@ export function SettingsSection({
   const set = (patch: Partial<SimState>) => dispatch({ type: 'set', patch });
   return (
     <section aria-labelledby="settings-h" className="bg-surface-muted px-4 py-12 md:px-8 md:py-16">
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-6">
+      <div className="mx-auto flex max-w-[1920px] flex-col gap-6">
         <header className="flex flex-col gap-1">
           <h2 id="settings-h" className="font-bold text-[26px] md:text-[32px]">
             ตั้งค่าอย่างละเอียด

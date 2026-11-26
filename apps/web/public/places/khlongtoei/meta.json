@@ -1,0 +1,12 @@
+{
+  "width": 100,
+  "height": 100,
+  "cellSize": 10,
+  "origin": [
+    -500,
+    -500
+  ],
+  "terrain": "synthetic-streets",
+  "buildings": "gistda",
+  "builtAt": "2026-11-26"
+}

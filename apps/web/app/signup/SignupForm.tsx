@@ -2,9 +2,9 @@
 
 import Link from 'next/link';
 import { useActionState } from 'react';
-import { Field, FormError, SubmitButton } from '../../_components/site/Field';
-import { type FormState, signup } from '../../_lib/auth/actions';
-import { PASSWORD_MIN } from '../../_lib/auth/validate';
+import { Field, FormError, SubmitButton } from '../_components/site/Field';
+import { type FormState, signup } from '../_lib/auth/actions';
+import { PASSWORD_MIN } from '../_lib/auth/validate';
 
 export function SignupForm({ next }: { next: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(signup, {});

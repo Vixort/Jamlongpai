@@ -71,7 +71,7 @@ export function Spotlight({ slides }: { slides: Slide[] }) {
     >
       <div
         aria-live={playing ? 'off' : 'polite'}
-        className="relative h-[300px] touch-pan-y overflow-hidden sm:h-[340px] md:h-[400px] lg:h-[440px]"
+        className="relative h-[300px] touch-pan-y overflow-hidden sm:h-[360px] md:h-[420px] lg:h-[500px] xl:h-[560px]"
         onPointerDown={(e) => {
           downX.current = e.clientX;
         }}
@@ -94,7 +94,7 @@ export function Spotlight({ slides }: { slides: Slide[] }) {
               aria-roledescription="slide"
               aria-label={`${i + 1} จาก ${n}: ${s.title}`}
               aria-hidden={!mid}
-              className={`absolute inset-y-0 left-[7%] w-[86%] md:left-[16%] md:w-[68%] ${
+              className={`absolute inset-y-0 left-[7%] w-[86%] md:left-[14%] md:w-[72%] ${
                 Math.abs(off) <= 1
                   ? 'transition-[transform,opacity] duration-500 ease-out motion-reduce:transition-none'
                   : ''
@@ -190,7 +190,7 @@ function SlideCard({ slide: s, active, eager }: { slide: Slide; active: boolean;
           alt={s.imgAlt ?? ''}
           fill
           priority={eager}
-          sizes="(min-width: 768px) 68vw, 86vw"
+          sizes="(min-width: 768px) 72vw, 86vw"
           draggable={false}
           className="object-cover transition-transform duration-700 group-hover:scale-[1.03] motion-reduce:transition-none"
         />

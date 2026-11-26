@@ -159,7 +159,9 @@ function pickColor(list: string[], r: number, out: THREE.Color) {
 type V = { p: THREE.Vector3; u: number; v: number; c: THREE.Color };
 
 class Batches {
-  data = new Map<Mat, { pos: number[]; nor: number[]; uv: number[]; col: number[] }>();
+  data = new Map<Mat, { pos: number[]; nor: number[]; uv: number[]; col: number[]; bld: number[] }>();
+  /** Index of the building being added, kept per vertex so a quake can sway each one. */
+  bld = 0;
   private n = new THREE.Vector3();
   private e = new THREE.Vector3();
 
@@ -170,13 +172,14 @@ class Batches {
     n.normalize();
     const flip = n.dot(out) < 0;
     if (flip) n.negate();
-    const d = this.data.get(mat) ?? { pos: [], nor: [], uv: [], col: [] };
+    const d = this.data.get(mat) ?? { pos: [], nor: [], uv: [], col: [], bld: [] };
     this.data.set(mat, d);
     for (const v of flip ? [a, c, b] : [a, b, c]) {
       d.pos.push(v.p.x, v.p.y, v.p.z);
       d.nor.push(n.x, n.y, n.z);
       d.uv.push(v.u, v.v);
       d.col.push(v.c.r, v.c.g, v.c.b);
+      d.bld.push(this.bld);
     }
   }
 
@@ -193,6 +196,7 @@ class Batches {
     const nor = new Float32Array(verts * 3);
     const uv = new Float32Array(verts * 2);
     const col = new Float32Array(verts * 3);
+    const bld = new Float32Array(verts);
     let at = 0;
     MATS.forEach((m, mi) => {
       const d = this.data.get(m);
@@ -203,6 +207,7 @@ class Batches {
       nor.set(d.nor, at * 3);
       uv.set(d.uv, at * 2);
       col.set(d.col, at * 3);
+      bld.set(d.bld, at);
       g.addGroup(at, n, mi);
       at += n;
     });
@@ -210,6 +215,7 @@ class Batches {
     g.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     g.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
     g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    g.setAttribute('aBld', new THREE.BufferAttribute(bld, 1));
     g.computeBoundingSphere();
     return g;
   }
@@ -372,6 +378,8 @@ function pitchedRoof(
 export interface RoofItem {
   m: THREE.Matrix4;
   c: THREE.Color;
+  /** The building it sits on. */
+  b: number;
 }
 
 const AWNINGS = ['#2F6FA8', '#3E8E5A', '#C8352B', '#D9662B', '#9EA2A5', '#E9E5DA', '#2F6FA8'].map(
@@ -429,12 +437,12 @@ function facadeDetails(
         if (r(e * 97 + k, 1) < 0.75) {
           const [x, y] = along(t, 0.6);
           const c = AWNINGS[Math.floor(r(e * 97 + k, 2) * AWNINGS.length)] as THREE.Color;
-          out.push({ m: detailBox(x, y, 3.25, ang, droop, [bw - 0.3, 0.08, 1.3]), c });
+          out.push({ b: i, m: detailBox(x, y, 3.25, ang, droop, [bw - 0.3, 0.08, 1.3]), c });
         }
         for (let f = 0; GROUND_FLOOR + (f + 1) * floorH <= h + 0.1; f++) {
           if (r(e * 97 + k, 10 + f) > 0.22) continue;
           const [x, y] = along(t + (r(e * 97 + k, 30 + f) - 0.5) * (bw - 1.2), 0.22);
-          out.push({ m: detailBox(x, y, GROUND_FLOOR + f * floorH + 0.6, ang, 0, [0.85, 0.55, 0.36]), c: AC });
+          out.push({ b: i, m: detailBox(x, y, GROUND_FLOOR + f * floorH + 0.6, ang, 0, [0.85, 0.55, 0.36]), c: AC });
         }
       }
       continue;
@@ -446,9 +454,10 @@ function facadeDetails(
       const y0 = f * floorH;
       if (style === 'condo') {
         const [x, y] = along(len / 2, 0.55);
-        out.push({ m: detailBox(x, y, y0, ang, 0, [len - 0.4, 0.15, 1.1]), c: slab });
+        out.push({ b: i, m: detailBox(x, y, y0, ang, 0, [len - 0.4, 0.15, 1.1]), c: slab });
         const [rx, ry] = along(len / 2, 1.07);
         out.push({
+          b: i,
           m: detailBox(rx, ry, y0 + 0.5, ang, 0, [len - 0.4, 0.9, 0.05]),
           c: RAIL[i % RAIL.length] as THREE.Color,
         });
@@ -456,7 +465,7 @@ function facadeDetails(
       for (let k = 0; k < bays; k++) {
         if (r(e * 97 + k, 50 + f) > (style === 'condo' ? 0.1 : 0.07)) continue;
         const [x, y] = along((k + 0.3 + r(e * 97 + k, 70 + f) * 0.4) * (len / bays), style === 'condo' ? 0.8 : 0.22);
-        out.push({ m: detailBox(x, y, y0 + 0.4, ang, 0, [0.85, 0.55, 0.36]), c: AC });
+        out.push({ b: i, m: detailBox(x, y, y0 + 0.4, ang, 0, [0.85, 0.55, 0.36]), c: AC });
       }
     }
   }
@@ -477,6 +486,7 @@ export function buildBuildings(city: CityData) {
   city.buildings.forEach((b, i) => {
     const p = b.p;
     if (p.length < 3) return;
+    out.bld = i;
     const style = styleOf(b, i);
     const area = polygonArea(p);
     const ccw = area > 0;
@@ -569,6 +579,7 @@ export function buildBuildings(city: CityData) {
       );
       const tank = !tower && rand(i, 110 + k) < 0.4;
       clutter.push({
+        b: i,
         m,
         c: new THREE.Color(tower ? '#CFCBC2' : tank ? (rand(i, 120 + k) < 0.5 ? '#3E78B5' : '#D8D4C8') : '#B9BCBC'),
       });

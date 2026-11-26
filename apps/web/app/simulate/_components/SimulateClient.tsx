@@ -2,9 +2,11 @@
 
 import { FloodSandbox } from '@jamlongpai/sim-core';
 import dynamic from 'next/dynamic';
+import Link from 'next/link';
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react';
 import { WaveDivider } from '../../_components/WaveDivider';
 import { Ambience } from '../_lib/ambience';
+import { drillFor, drills } from '../_lib/drills';
 import { findMission, judge, type Mission, onMission } from '../_lib/missions';
 import {
   describeSetup,
@@ -23,6 +25,7 @@ import { STEP_H, useFloodTimeline } from '../_lib/useFloodTimeline';
 import { AnalysisSection } from './AnalysisSection';
 import { ComparePanel } from './ComparePanel';
 import { ControlBand } from './ControlBand';
+import { HazardNav } from './HazardNav';
 import { MissionSection } from './MissionSection';
 import { PlacePicker } from './PlacePicker';
 import { type Probe, ProbeCard, type ProbeRoute } from './ProbeCard';
@@ -350,6 +353,23 @@ export function SimulateClient({ slug }: { slug: string }) {
         )}
         <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 md:gap-3 md:p-6">
           <PlacePicker current={slug} />
+          <nav
+            aria-label="โหมด"
+            className="pointer-events-auto flex shrink-0 rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] p-1 backdrop-blur-[16px]"
+          >
+            <span
+              aria-current="page"
+              className="rounded-full bg-[#F2F6F4] px-3 py-2 font-semibold text-[#0E1F1D] text-[14px] md:px-4"
+            >
+              สำรวจ
+            </span>
+            <Link
+              href={`/practice/${(drillFor(slug) ?? drills[0])?.place}`}
+              className="rounded-full px-3 py-2 font-semibold text-[#F2F6F4] text-[14px] hover:bg-white/10 md:px-4"
+            >
+              ซ้อม
+            </Link>
+          </nav>
           <button
             type="button"
             onClick={() => setView((v) => (v === '2d' ? '3d' : '2d'))}
@@ -460,13 +480,7 @@ export function SimulateClient({ slug }: { slug: string }) {
             quality={view === '3d' ? qualityPref : null}
             onQuality={pickQuality}
           />
-          <div
-            className="pointer-events-auto hidden rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] p-1 backdrop-blur-[16px] md:flex"
-            aria-hidden="true"
-          >
-            <span className="rounded-full bg-[#F2F6F4] px-4 py-2 font-semibold text-[#0E1F1D]">น้ำท่วม</span>
-            <span className="px-4 py-2 text-[#C9D6D1]">ไฟไหม้ · เร็วๆ นี้</span>
-          </div>
+          <HazardNav slug={slug} current="flood" className="hidden md:flex" />
         </div>
         {place && view === '3d' && <Suggest2D active={qualityPref === 'auto'} onSwitch={() => setView('2d')} />}
         {place && (

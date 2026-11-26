@@ -5,7 +5,7 @@ import { INFO_NAV, SITE_NAV } from './nav';
 export function SiteFooter() {
   return (
     <footer className="border-line border-t bg-paper">
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-8 px-4 pt-10 pb-14 md:px-6">
+      <div className="mx-auto flex max-w-[1920px] flex-col gap-8 px-4 pt-10 pb-14 md:px-8 xl:px-12">
         <div className="flex items-start gap-3.5 rounded-xl border border-[#EFC2B4] bg-alert-tint px-5 py-4.5">
           <svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" className="mt-0.5 flex-none">
             <path d="M12 3l10 18H2L12 3z" fill="none" stroke="#C8432B" strokeWidth="2" strokeLinejoin="round" />

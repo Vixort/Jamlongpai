@@ -1,21 +1,24 @@
 'use client';
 
+import type { HazardId } from '@jamlongpai/ui';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
 import { LogoMark } from '../../_components/site/Logo';
 import { MenuDrawer } from '../../_components/site/MenuDrawer';
-import { featuredPlaces, statusLabel } from '../../hazards';
+import { featuredPlaces, placeHref, statusLabel } from '../../hazards';
 
 const TILE: Record<string, { bg: string; bars: number[] }> = {
   'dindaeng-ratchathewi': { bg: '#1F5F8F', bars: [14, 24, 18, 30] },
   'pathumwan-siam': { bg: '#2C6E9E', bars: [28, 20, 32, 16] },
   'doi-suthep': { bg: '#9A3412', bars: [8, 16, 26, 14] },
   patong: { bg: '#4C6B64', bars: [10, 14, 12, 18] },
+  khlongtoei: { bg: '#B4532A', bars: [10, 12, 9, 14] },
 };
 
 const glass = 'border border-white/16 bg-[rgba(14,31,29,0.55)] backdrop-blur-[16px] backdrop-saturate-[1.4]';
 
-export function PlacePicker({ current }: { current: string }) {
+/** `hazard` is kept when switching to a place that has it. */
+export function PlacePicker({ current, hazard = 'flood' }: { current: string; hazard?: HazardId }) {
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState('');
   const router = useRouter();
@@ -129,7 +132,7 @@ export function PlacePicker({ current }: { current: string }) {
                     onClick={() => {
                       if (!ready) return;
                       setOpen(false);
-                      if (!isCurrent) router.push(`/simulate/${p.slug}`);
+                      if (!isCurrent) router.push(placeHref(p, hazard));
                     }}
                     className={`flex items-center gap-3 rounded-[14px] border-[1.5px] px-2.5 py-2 text-left text-white ${
                       isCurrent ? 'border-accent bg-[rgba(232,155,45,0.12)]' : 'border-transparent bg-white/5'

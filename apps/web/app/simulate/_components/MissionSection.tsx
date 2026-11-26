@@ -20,7 +20,7 @@ export function MissionSection({
 }) {
   return (
     <section aria-labelledby="mission-h" className="bg-surface px-4 pt-2 pb-10 md:px-8">
-      <div className="mx-auto flex max-w-[1240px] flex-col gap-4">
+      <div className="mx-auto flex max-w-[1920px] flex-col gap-4">
         <header className="flex flex-wrap items-baseline justify-between gap-2">
           <h2 id="mission-h" className="font-bold text-[22px] md:text-[26px]">
             ภารกิจ

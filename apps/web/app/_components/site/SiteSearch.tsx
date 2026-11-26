@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useId, useMemo, useRef, useState } from 'react';
 import { events, lessons } from '../../_home/content';
-import { featuredPlaces, hazards, statusLabel } from '../../hazards';
+import { featuredPlaces, hazards, placeHref, statusLabel } from '../../hazards';
 import { NavIcon } from './nav';
 
 interface Hit {
@@ -20,7 +20,7 @@ const INDEX: Hit[] = [
   ...featuredPlaces.map((p) => ({
     label: p.name,
     sub: `พื้นที่ · ${p.hazard} · ${statusLabel[p.status]}`,
-    href: p.status === 'ready' ? `/simulate/${p.slug}` : '/#places',
+    href: p.status === 'ready' ? placeHref(p) : '/#places',
   })),
   ...hazards.map((h) => ({ label: h.name, sub: `ภัย · ${statusLabel[h.status]}`, href: `/#hz-${h.id}` })),
   ...events.map((e) => ({ label: e.title, sub: `ประวัติภัย · ${e.kind} · ${e.year}`, href: '/history' })),

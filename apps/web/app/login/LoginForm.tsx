@@ -2,8 +2,8 @@
 
 import Link from 'next/link';
 import { useActionState } from 'react';
-import { Field, FormError, SubmitButton } from '../../_components/site/Field';
-import { type FormState, login } from '../../_lib/auth/actions';
+import { Field, FormError, SubmitButton } from '../_components/site/Field';
+import { type FormState, login } from '../_lib/auth/actions';
 
 export function LoginForm({ next }: { next: string }) {
   const [state, action, pending] = useActionState<FormState, FormData>(login, {});

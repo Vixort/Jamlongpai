@@ -13,7 +13,7 @@ export default async function HistoryPage() {
   const events = await listEvents();
   return (
     <div className="flex flex-1 flex-col bg-[#1D1B18] text-paper">
-      <div className="mx-auto flex w-full max-w-[1240px] flex-col gap-8 px-4 py-12 md:px-6 md:py-16">
+      <div className="mx-auto flex w-full max-w-[1920px] flex-col gap-8 px-4 py-12 md:px-8 md:py-16 xl:px-12">
         <div className="flex flex-col gap-2">
           <h1 className="text-balance font-bold text-[30px] text-white md:text-[38px]">กรุงเทพฯ เคยเจออะไรมาแล้วบ้าง</h1>
           <p className="max-w-[40em] text-[#CFC6B8]">
