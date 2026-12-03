@@ -7,11 +7,14 @@ export const hazardLook: Record<string, { kind: string; dot: string; ink: string
   pm25: { kind: 'ฝุ่น PM2.5', dot: '#A89F92', ink: '#D6CFC4' },
   landslide: { kind: 'ดินถล่ม', dot: '#9C7A4E', ink: '#D2B48A' },
   tsunami: { kind: 'สึนามิ', dot: '#3F8FB8', ink: '#8CC4E0' },
+  storm: { kind: 'พายุ', dot: '#5E9E94', ink: '#9FD0C7' },
   accident: { kind: 'อุบัติเหตุ', dot: '#D4A72C', ink: '#EBCB72' },
 };
-const look = (hazard: string) => hazardLook[hazard] ?? { kind: 'ภัยอื่นๆ', dot: '#A89F92', ink: '#D6CFC4' };
+export const look = (hazard: string) => hazardLook[hazard] ?? { kind: 'ภัยอื่นๆ', dot: '#A89F92', ink: '#D6CFC4' };
 
+/** A real event as a card shows it (the home page and the menu). */
 export type HazardEvent = {
+  slug: string;
   hazard: string;
   kind: string;
   dot: string;
@@ -21,57 +24,3 @@ export type HazardEvent = {
   desc: string;
   source: string;
 };
-
-/** Builds a list entry from the fields the database keeps. */
-export function toEvent(e: {
-  hazard: string;
-  yearLabel: string;
-  title: string;
-  summary: string;
-  sourceName: string;
-}): HazardEvent {
-  return {
-    hazard: e.hazard,
-    ...look(e.hazard),
-    year: e.yearLabel,
-    title: e.title,
-    desc: e.summary,
-    source: e.sourceName,
-  };
-}
-
-/**
- * Real events, each with its source. The pages read them from the database (`hazard_events`); this
- * copy is what the seed started from, and is used by the search box and whenever the database
- * can't be reached.
- */
-export const events: HazardEvent[] = [
-  {
-    hazard: 'flood',
-    yearLabel: '2554',
-    title: 'มหาอุทกภัย 2554',
-    summary: 'น้ำเหนือไหลบ่าต่อเนื่องหลายเดือน หลายเขตทางเหนือและตะวันตกของกรุงเทพฯ ถูกน้ำท่วมขังนานหลายสัปดาห์',
-    sourceName: 'GISTDA, ปภ.',
-  },
-  {
-    hazard: 'quake',
-    yearLabel: '2568',
-    title: 'แผ่นดินไหวจากเมียนมา รับรู้ได้ทั่วกรุงเทพฯ',
-    summary: 'อาคารสูงหลายแห่งโยกไหว และอาคารที่กำลังก่อสร้างในเขตจตุจักรถล่ม',
-    sourceName: 'กรมอุตุนิยมวิทยา, USGS',
-  },
-  {
-    hazard: 'fire',
-    yearLabel: '2552',
-    title: 'เพลิงไหม้สถานบันเทิงย่านเอกมัย',
-    summary: 'ไฟลามเร็วในอาคารที่มีทางหนีไฟไม่พอ กลายเป็นกรณีศึกษาเรื่องมาตรฐานความปลอดภัยอาคาร',
-    sourceName: 'รอตรวจสอบแหล่งข้อมูล',
-  },
-  {
-    hazard: 'pm25',
-    yearLabel: 'ทุกปี',
-    title: 'ฝุ่นเกินมาตรฐานช่วงฤดูหนาว',
-    summary: 'อากาศนิ่งและการเผาในที่โล่งทำให้ฝุ่นสะสม ค่ามักสูงสุดช่วงเช้า',
-    sourceName: 'กรมควบคุมมลพิษ',
-  },
-].map(toEvent);

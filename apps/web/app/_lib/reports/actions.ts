@@ -1,6 +1,6 @@
 'use server';
 
-import { getDb, reportConfirms, riskReports } from '@jamlongpai/db';
+import { getDb, reportConfirms, riskReports, users } from '@jamlongpai/db';
 import { and, count, eq, gt, inArray, ne, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { redirect } from 'next/navigation';
@@ -13,16 +13,17 @@ import {
   DETAIL_MAX,
   DETAIL_MIN,
   DUPLICATE_RADIUS_M,
+  EDITABLE_STATUSES,
   inBangkok,
-  isModerator,
-  NOTE_MAX,
+  NEW_ACCOUNT_DAYS,
   OPEN_STATUSES,
   REPORTS_PER_DAY,
-  STATUS_IDS,
   type Status,
+  thaiDateTime,
 } from './labels';
 import { deletePhoto, PhotoError, savePhoto } from './photos';
 import { UUID } from './queries';
+import { cleanText } from './text';
 
 export interface ReportFormState {
   error?: string;
@@ -40,21 +41,16 @@ const DAY = 24 * 60 * 60 * 1000;
 function refresh() {
   revalidatePath('/report');
   revalidatePath('/reports/mine', 'layout');
-  revalidatePath('/admin/reports');
+  revalidatePath('/admin', 'layout');
 }
 
-/** Plain text: no control characters, at most one blank line in a row. */
-function cleanText(v: FormDataEntryValue | null, max: number) {
-  return (
-    String(v ?? '')
-      // biome-ignore lint/suspicious/noControlCharactersInRegex: removing them is the point
-      .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '')
-      .replace(/\r\n?/g, '\n')
-      .replace(/\n{3,}/g, '\n\n')
-      .trim()
-      .slice(0, max + 1)
-  );
+/** Suspended after too many false reports: no new reports or confirmations until the date. */
+async function suspendedUntil(userId: string): Promise<Date | null> {
+  const [u] = await getDb().select({ until: users.suspendedUntil }).from(users).where(eq(users.id, userId));
+  return u?.until && u.until.getTime() > Date.now() ? u.until : null;
 }
+const suspendedText = (until: Date) =>
+  `บัญชีนี้ถูกพักการแจ้งถึง ${thaiDateTime(until)} เพราะแจ้งเท็จหลายครั้ง ถ้าคิดว่าผิดพลาด ติดต่อทีมงาน`;
 
 /** A `datetime-local` value is Bangkok time. */
 function parseObserved(v: string): Date | null {
@@ -102,6 +98,8 @@ export async function createReport(_: ReportFormState, form: FormData): Promise<
   if (!Number.isFinite(lon) || !Number.isFinite(lat)) return { error: 'แตะแผนที่เพื่อปักหมุดก่อน', values };
   if (!inBangkok(lon, lat)) return { error: 'ตอนนี้รับแจ้งเฉพาะในกรุงเทพฯ ย้ายหมุดให้อยู่ในเขตกรุงเทพฯ', values };
   if (Object.keys(fields).length) return { fields, values };
+  const until = await suspendedUntil(me.id);
+  if (until) return { error: suspendedText(until), values };
 
   const db = getDb();
   const [{ n } = { n: 0 }] = await db
@@ -151,13 +149,26 @@ export async function createReport(_: ReportFormState, form: FormData): Promise<
 
   const [row] = await db
     .insert(riskReports)
-    .values({ userId: me.id, category, detail, depthCm, observedAt, geom: { x: lon, y: lat }, photo })
+    .values({
+      userId: me.id,
+      category,
+      detail,
+      depthCm,
+      observedAt,
+      geom: { x: lon, y: lat },
+      photo,
+      // A brand-new account needs two moderators to agree before its report goes on the map.
+      needsTwoReviews: Date.now() - me.createdAt.getTime() < NEW_ACCOUNT_DAYS * DAY,
+    })
     .returning({ id: riskReports.id });
   refresh();
   return { savedId: row?.id, ok: 'ส่งรายงานแล้ว ทีมงานจะตรวจและแจ้งสถานะในรายงานของฉัน' };
 }
 
-/** The reporter may change a report until a moderator has looked at it. */
+/**
+ * The reporter may change a report until a moderator has looked at it, or when a moderator asked
+ * for more; that answer sends it back to the queue.
+ */
 export async function updateReport(_: ReportFormState, form: FormData): Promise<ReportFormState> {
   const me = await getCurrentUser();
   if (!me) redirect('/login?next=/reports/mine');
@@ -169,7 +180,7 @@ export async function updateReport(_: ReportFormState, form: FormData): Promise<
     .from(riskReports)
     .where(and(eq(riskReports.id, id), eq(riskReports.userId, me.id)));
   if (!cur) return { error: 'ไม่พบรายงานนี้' };
-  if (cur.status !== 'pending') return { error: 'ทีมงานตรวจรายงานนี้แล้ว จึงแก้ไขไม่ได้ ลบแล้วแจ้งใหม่ได้' };
+  if (!EDITABLE_STATUSES.includes(cur.status)) return { error: 'ทีมงานตรวจรายงานนี้แล้ว จึงแก้ไขไม่ได้ ลบแล้วแจ้งใหม่ได้' };
 
   const { fields, values, category, detail, depthCm, observedAt } = readFields(form);
   if (Object.keys(fields).length) return { fields, values };
@@ -188,11 +199,11 @@ export async function updateReport(_: ReportFormState, form: FormData): Promise<
 
   await db
     .update(riskReports)
-    .set({ category, detail, depthCm, observedAt, photo })
-    .where(and(eq(riskReports.id, id), eq(riskReports.userId, me.id), eq(riskReports.status, 'pending')));
+    .set({ category, detail, depthCm, observedAt, photo, status: 'pending' })
+    .where(and(eq(riskReports.id, id), eq(riskReports.userId, me.id), inArray(riskReports.status, EDITABLE_STATUSES)));
   if (photo !== cur.photo) await deletePhoto(cur.photo);
   refresh();
-  return { ok: 'บันทึกแล้ว', values };
+  return { ok: cur.status === 'needs_info' ? 'ส่งข้อมูลเพิ่มให้ทีมตรวจแล้ว' : 'บันทึกแล้ว', values };
 }
 
 /** The reporter can always delete their own report (and its photo), whatever its status. */
@@ -215,6 +226,8 @@ export async function confirmReport(id: string): Promise<{ count?: number; error
   const me = await getCurrentUser();
   if (!me) return { error: 'เข้าสู่ระบบก่อน' };
   if (!UUID.test(id)) return { error: 'ไม่พบรายงานนี้' };
+  const until = await suspendedUntil(me.id);
+  if (until) return { error: suspendedText(until) };
   const wait = hit(`confirm:${me.id}`, 60, 60 * 60);
   if (wait) return { error: `กดยืนยันถี่เกินไป ลองใหม่ใน ${waitText(wait)}` };
   const db = getDb();
@@ -240,25 +253,4 @@ export async function confirmReport(id: string): Promise<{ count?: number; error
   });
   refresh();
   return result;
-}
-
-/** Moderators set the status and leave a note the reporter will read. */
-export async function reviewReport(_: ReportFormState, form: FormData): Promise<ReportFormState> {
-  const me = await getCurrentUser();
-  if (!me) redirect('/login?next=/admin/reports');
-  if (!isModerator(me.role)) return { error: 'เฉพาะผู้ตรวจรายงาน' };
-  const id = String(form.get('id') ?? '');
-  const status = String(form.get('status') ?? '') as Status;
-  if (!UUID.test(id) || !STATUS_IDS.includes(status)) return { error: 'ข้อมูลไม่ครบ' };
-  const note = cleanText(form.get('note'), NOTE_MAX);
-  if (note.length > NOTE_MAX) return { fields: { note: `ยาวได้ไม่เกิน ${NOTE_MAX} ตัวอักษร` }, values: { note } };
-  if (status === 'rejected' && !note) return { fields: { note: 'บอกผู้แจ้งสั้นๆ ว่าทำไมจึงไม่พบปัญหา' }, values: { note } };
-  const [row] = await getDb()
-    .update(riskReports)
-    .set({ status, moderatorNote: note || null, reviewedBy: me.id, reviewedAt: new Date() })
-    .where(eq(riskReports.id, id))
-    .returning({ id: riskReports.id });
-  if (!row) return { error: 'ไม่พบรายงานนี้ อาจถูกผู้แจ้งลบไปแล้ว' };
-  refresh();
-  return { ok: 'บันทึกแล้ว' };
 }

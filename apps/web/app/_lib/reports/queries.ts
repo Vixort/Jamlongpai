@@ -1,6 +1,6 @@
 import 'server-only';
-import { getDb, reportConfirms, riskReports, users } from '@jamlongpai/db';
-import { and, count, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { getDb, reportConfirms, riskReports } from '@jamlongpai/db';
+import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
 import type { CurrentUser } from '../auth/session';
 import { type Category, isModerator, PUBLIC_STATUSES, type Status } from './labels';
 
@@ -54,7 +54,7 @@ export async function listMapReports(me: CurrentUser): Promise<MapReport[]> {
       or(
         inArray(riskReports.status, PUBLIC_STATUSES),
         eq(riskReports.userId, me.id),
-        mod ? eq(riskReports.status, 'pending') : undefined,
+        mod ? inArray(riskReports.status, ['pending', 'needs_info']) : undefined,
       ),
     )
     .orderBy(desc(riskReports.createdAt))
@@ -92,27 +92,3 @@ export async function getMyReport(id: string, userId: string) {
 }
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-
-/** The moderators' queue for one status, oldest first so nothing waits forever. */
-export async function moderationQueue(status: Status) {
-  const reviewer = sql<string | null>`(select username from users r where r.id = ${riskReports.reviewedBy})`;
-  return getDb()
-    .select({
-      report: riskReports,
-      username: users.username,
-      reviewer,
-    })
-    .from(riskReports)
-    .innerJoin(users, eq(users.id, riskReports.userId))
-    .where(eq(riskReports.status, status))
-    .orderBy(status === 'pending' ? riskReports.createdAt : desc(riskReports.updatedAt))
-    .limit(200);
-}
-
-export async function countByStatus(): Promise<Partial<Record<Status, number>>> {
-  const rows = await getDb()
-    .select({ status: riskReports.status, n: count() })
-    .from(riskReports)
-    .groupBy(riskReports.status);
-  return Object.fromEntries(rows.map((r) => [r.status, r.n]));
-}

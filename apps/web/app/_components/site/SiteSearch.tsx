@@ -2,7 +2,7 @@
 
 import { useRouter } from 'next/navigation';
 import { useId, useMemo, useRef, useState } from 'react';
-import { events } from '../../_home/content';
+import { look } from '../../_home/content';
 import { lessons } from '../../(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from '../../hazards';
 import { NavIcon } from './nav';
@@ -24,13 +24,20 @@ const INDEX: Hit[] = [
     href: p.status === 'ready' ? placeHref(p) : '/#places',
   })),
   ...hazards.map((h) => ({ label: h.name, sub: `ภัย · ${statusLabel[h.status]}`, href: `/#hz-${h.id}` })),
-  ...events.map((e) => ({ label: e.title, sub: `ประวัติภัย · ${e.kind} · ${e.year}`, href: '/history' })),
   ...lessons.map((l) => ({ label: l.title, sub: `บทเรียน · ${l.mins}`, href: l.href ?? '/learn' })),
   { label: 'แจ้งจุดเสี่ยง', sub: 'ปักหมุดจุดเสี่ยงบนแผนที่ (สมาชิก)', href: '/report' },
   { label: 'ข่าวสาร', sub: 'ข่าวและประกาศ', href: '/news' },
 ];
 
 const norm = (s: string) => s.toLowerCase().replace(/\s+/g, '');
+
+/** The history events are only fetched once someone uses the search box. */
+const historyHits = async (): Promise<Hit[]> =>
+  (await import('@jamlongpai/db/events')).EVENTS.map((e) => ({
+    label: e.title,
+    sub: `ประวัติภัย · ${look(e.hazard).kind} · ${e.place} · ${e.year}`,
+    href: `/history/${e.slug}`,
+  }));
 
 /** The search box in the header: type, pick with the arrow keys or the mouse, Enter opens. */
 export function SiteSearch({ className = '' }: { className?: string }) {
@@ -40,12 +47,13 @@ export function SiteSearch({ className = '' }: { className?: string }) {
   const [q, setQ] = useState('');
   const [open, setOpen] = useState(false);
   const [active, setActive] = useState(0);
+  const [history, setHistory] = useState<Hit[]>([]);
 
   const hits = useMemo(() => {
     const n = norm(q);
     if (!n) return [];
-    return INDEX.filter((h) => norm(h.label + h.sub).includes(n)).slice(0, 7);
-  }, [q]);
+    return [...INDEX, ...history].filter((h) => norm(h.label + h.sub).includes(n)).slice(0, 7);
+  }, [q, history]);
 
   const go = (h: Hit | undefined) => {
     if (!h) return;
@@ -82,7 +90,11 @@ export function SiteSearch({ className = '' }: { className?: string }) {
             setActive(0);
             setOpen(true);
           }}
-          onFocus={() => setOpen(true)}
+          onFocus={() => {
+            setOpen(true);
+            // Without it the search still finds everything else.
+            if (!history.length) historyHits().then(setHistory, () => {});
+          }}
           onBlur={() => setTimeout(() => setOpen(false), 120)}
           onKeyDown={(e) => {
             if (e.key === 'ArrowDown') {

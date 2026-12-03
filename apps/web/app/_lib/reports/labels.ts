@@ -15,10 +15,12 @@ export const CATEGORY_IDS = Object.keys(CATEGORIES) as Category[];
 
 export const STATUSES = {
   pending: { label: 'รอตรวจ', tone: 'bg-[#FCE9C8] text-[#7A4D0B]' },
+  needs_info: { label: 'ทีมขอข้อมูลเพิ่ม', tone: 'bg-[#E3ECF7] text-[#1F4F86]' },
   verified: { label: 'ยืนยันแล้ว', tone: 'bg-[#DCEFE0] text-[#1E5A2E]' },
   forwarded: { label: 'ส่งต่อหน่วยงานแล้ว', tone: 'bg-[#E3ECF7] text-[#1F4F86]' },
   resolved: { label: 'แก้ไขแล้ว', tone: 'bg-[#D8EFEC] text-[#155A52]' },
   rejected: { label: 'ไม่พบปัญหา', tone: 'bg-[#ECE4D6] text-[#5F5A52]' },
+  spam: { label: 'แจ้งเท็จ', tone: 'bg-[#FCEBE4] text-[#9A2B16]' },
 } as const;
 export type Status = keyof typeof STATUSES;
 export const STATUS_IDS = Object.keys(STATUSES) as Status[];
@@ -26,7 +28,9 @@ export const STATUS_IDS = Object.keys(STATUSES) as Status[];
 /** Statuses everyone signed in can see on the map; the rest only the reporter and moderators. */
 export const PUBLIC_STATUSES: Status[] = ['verified', 'forwarded'];
 /** Still open: others can press "เจอเหมือนกัน", and a new report nearby is probably the same thing. */
-export const OPEN_STATUSES: Status[] = ['pending', 'verified', 'forwarded'];
+export const OPEN_STATUSES: Status[] = ['pending', 'needs_info', 'verified', 'forwarded'];
+/** The reporter may still change the report (a moderator asked for more, or nobody has looked yet). */
+export const EDITABLE_STATUSES: Status[] = ['pending', 'needs_info'];
 
 /** Reports are taken anywhere in Bangkok (a rectangle around the province, slightly generous). */
 export const BANGKOK_BOUNDS: [number, number, number, number] = [100.32, 13.48, 100.95, 13.97];
@@ -47,3 +51,27 @@ export const isModerator = (role: string) => role === 'moderator' || role === 'a
 
 export const thaiDateTime = (d: Date) =>
   d.toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
+
+/* ---- Moderation (A2, docs/admin-plan.md) ---- */
+
+/** Ticked by the moderator before "verify"; all are required. */
+export const CHECKLIST = [
+  { id: 'matches', label: 'รูปหรือคำบรรยายตรงกับประเภทที่เลือก' },
+  { id: 'place', label: 'ตำแหน่งสมเหตุสมผล อยู่บนถนนหรือที่สาธารณะ' },
+  { id: 'privacy', label: 'ไม่มีข้อมูลส่วนตัวของคนอื่น (หน้า ทะเบียนรถ เบอร์โทร)' },
+  { id: 'unique', label: 'ไม่ซ้ำกับรายงานที่ยืนยันแล้วใกล้ๆ' },
+] as const;
+export const CHECKLIST_IDS: string[] = CHECKLIST.map((c) => c.id);
+
+/** Accounts younger than this need two moderators to verify their reports. */
+export const NEW_ACCOUNT_DAYS = 7;
+/** "ฉันก็เจอ" from accounts at least this old count as trustworthy confirmations. */
+export const TRUSTED_ACCOUNT_DAYS = 30;
+/** False reports before reporting is suspended, and for how long. */
+export const STRIKES_TO_SUSPEND = 3;
+export const SUSPEND_DAYS = 30;
+/** This many reports within the window flags the account as unusual on the overview. */
+export const BURST_REPORTS = 5;
+export const BURST_MINUTES = 60;
+/** Kinds that can hurt someone soon: always marked urgent in the queue. */
+export const URGENT_CATEGORIES: Category[] = ['low_wire'];

@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { CategoryDot, StatusBadge } from '../../../_components/reports/bits';
 import { requireUser } from '../../../_lib/auth/session';
-import { CATEGORIES, STATUSES, thaiDateTime } from '../../../_lib/reports/labels';
+import { CATEGORIES, STATUSES, STRIKES_TO_SUSPEND, SUSPEND_DAYS, thaiDateTime } from '../../../_lib/reports/labels';
 import { listMyReports, photoUrl } from '../../../_lib/reports/queries';
 
 export const metadata: Metadata = { title: 'รายงานของฉัน · จำลองภัย' };
@@ -12,6 +12,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
   const { deleted } = await searchParams;
   const reports = await listMyReports(me.id);
   const open = reports.filter((r) => r.status === 'pending').length;
+  const asked = reports.filter((r) => r.status === 'needs_info').length;
 
   return (
     <div className="flex w-full max-w-[960px] flex-col gap-5 px-4 py-8 md:px-0 md:py-10">
@@ -31,6 +32,12 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           แจ้งจุดใหม่
         </Link>
       </div>
+
+      {asked > 0 && (
+        <p role="status" className="rounded-[12px] bg-[#E3ECF7] px-4 py-3 font-medium text-[#1F4F86] text-[15px]">
+          ทีมงานขอข้อมูลเพิ่ม {asked} รายงาน เปิดรายงานที่มีป้าย “ทีมขอข้อมูลเพิ่ม” อ่านข้อความจากทีม แล้วแก้ไขเพื่อส่งกลับให้ตรวจ
+        </p>
+      )}
 
       {deleted && (
         <p
@@ -113,8 +120,10 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
 
 const STATUS_HELP: Record<keyof typeof STATUSES, string> = {
   pending: 'ทีมงานยังไม่ได้ตรวจ แก้ไขได้ คนอื่นยังไม่เห็นบนแผนที่',
+  needs_info: 'ทีมงานขอข้อมูลเพิ่ม อ่านข้อความจากทีม แล้วแก้รายงาน ระบบจะส่งกลับไปให้ทีมตรวจอีกครั้ง',
   verified: 'ทีมงานตรวจแล้วว่าน่าจะมีปัญหาจริง คนอื่นเห็นบนแผนที่ (ไม่เห็นชื่อคุณ)',
   forwarded: 'ส่งเรื่องให้หน่วยงานที่รับผิดชอบแล้ว',
   resolved: 'หน่วยงานแก้ไขแล้ว หรือปัญหาหมดไปแล้ว',
   rejected: 'ทีมงานตรวจแล้วไม่พบปัญหา หรือข้อมูลไม่พอ ดูเหตุผลจากทีมงาน',
+  spam: `ทีมงานเห็นว่าเป็นการแจ้งเท็จ บัญชีได้คำเตือน ครบ ${STRIKES_TO_SUSPEND} ครั้งจะแจ้งไม่ได้ ${SUSPEND_DAYS} วัน`,
 };

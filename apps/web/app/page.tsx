@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import Link from 'next/link';
 import { PhotoCredit } from './_components/PhotoCredit';
 import { HeroHeader } from './_components/site/HeroHeader';
 import { SiteFooter } from './_components/site/SiteFooter';
@@ -6,7 +7,7 @@ import { WaveDivider } from './_components/WaveDivider';
 import { HazardArt, hazardStyle } from './_home/HazardArt';
 import { Hero } from './_home/Hero';
 import { PhotoBand, PhotoMosaic } from './_home/PhotoMosaic';
-import { listEvents } from './_lib/content';
+import { listFeaturedEvents } from './_lib/content';
 import { eventPhoto, hazardPhoto, photos } from './_lib/photos';
 import { lessons } from './(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from './hazards';
@@ -75,7 +76,7 @@ const steps = [
 ];
 
 export default async function Home() {
-  const events = await listEvents();
+  const events = await listFeaturedEvents();
   return (
     <>
       <Hero header={<HeroHeader />} places={<PlaceChips />} />
@@ -208,7 +209,10 @@ export default async function Home() {
                 กรุงเทพฯ เคยเจออะไรมาแล้วบ้าง
               </h2>
               <p className="text-[#CFC6B8]">
-                เหตุการณ์จริงที่รวบรวมจากหน่วยงานรัฐและฐานข้อมูลสากล หน้าประวัติภัยแบบเต็มพร้อมแผนที่กำลังจะมา
+                เหตุการณ์จริงพร้อมแหล่งที่มา{' '}
+                <Link href="/history" className="font-semibold text-[#FFCF70]">
+                  ดูประวัติเหตุการณ์ทั้งหมด
+                </Link>
               </p>
             </div>
 
@@ -221,7 +225,7 @@ export default async function Home() {
               <span className="absolute top-[60px] left-0 font-mono text-[#A89F92] text-[12px]">2550</span>
               <span className="absolute top-[60px] right-0 font-mono text-[#A89F92] text-[12px]">2570</span>
               {events
-                .filter((e) => e.year !== 'ทุกปี')
+                .filter((e) => e.hazard !== 'pm25')
                 .map((e) => (
                   <div
                     key={e.year}
@@ -282,17 +286,13 @@ export default async function Home() {
                           <span aria-hidden="true" className="size-[9px] rounded-full" style={{ background: e.dot }} />
                           {e.kind}
                         </span>
-                        <span
-                          className={
-                            e.year === 'ทุกปี'
-                              ? 'font-display font-semibold text-xl text-white'
-                              : 'font-mono text-[26px] text-white'
-                          }
-                        >
-                          {e.year}
-                        </span>
+                        <span className="font-mono text-[26px] text-white">{e.year}</span>
                       </div>
-                      <h3 className="font-semibold text-[20px] text-white leading-snug">{e.title}</h3>
+                      <h3 className="font-semibold text-[20px] text-white leading-snug">
+                        <Link href={`/history/${e.slug}`} className="text-white no-underline hover:underline">
+                          {e.title}
+                        </Link>
+                      </h3>
                       <p className="text-[#CFC6B8] text-[15px] leading-relaxed">{e.desc}</p>
                       <span className="mt-auto pt-1.5 text-[#A89F92] text-[13px]">ที่มา: {e.source}</span>
                     </div>

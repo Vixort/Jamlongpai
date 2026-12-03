@@ -57,7 +57,7 @@ export const APP_NAV: NavItem[] = [
 ];
 
 /** Only for moderators and admins (shown in the sidebar and on the account page). */
-export const MOD_NAV: NavItem[] = [{ href: '/admin/reports', label: 'ตรวจรายงาน', icon: I.review }];
+export const MOD_NAV: NavItem[] = [{ href: '/admin', label: 'ผู้ดูแลระบบ', icon: I.review }];
 
 export const HOME_ICON = I.home;
 

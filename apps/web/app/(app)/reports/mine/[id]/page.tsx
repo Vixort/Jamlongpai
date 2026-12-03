@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { CategoryDot, StatusBadge, toBangkokInput } from '../../../../_components/reports/bits';
 import { requireUser } from '../../../../_lib/auth/session';
 import { deleteReport } from '../../../../_lib/reports/actions';
-import { CATEGORIES, thaiDateTime } from '../../../../_lib/reports/labels';
+import { CATEGORIES, EDITABLE_STATUSES, thaiDateTime } from '../../../../_lib/reports/labels';
 import { getMyReport, photoUrl } from '../../../../_lib/reports/queries';
 import { EditReportForm } from './EditReportForm';
 
@@ -41,10 +41,14 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
       )}
 
       <section className="flex flex-col gap-4 rounded-2xl border border-line bg-surface p-5 md:p-6">
-        {r.status === 'pending' ? (
+        {EDITABLE_STATUSES.includes(r.status) ? (
           <>
-            <h2 className="font-bold text-[20px]">แก้ไขรายงาน</h2>
-            <p className="text-[15px] text-ink-2">แก้ได้จนกว่าทีมงานจะตรวจ ถ้าปักหมุดผิดที่ ให้ลบรายงานนี้แล้วแจ้งใหม่</p>
+            <h2 className="font-bold text-[20px]">{r.status === 'needs_info' ? 'เพิ่มข้อมูลตามที่ทีมขอ' : 'แก้ไขรายงาน'}</h2>
+            <p className="text-[15px] text-ink-2">
+              {r.status === 'needs_info'
+                ? 'แก้รายละเอียดหรือแนบรูปเพิ่ม แล้วกดบันทึก รายงานจะกลับไปรอทีมตรวจอีกครั้ง'
+                : 'แก้ได้จนกว่าทีมงานจะตรวจ ถ้าปักหมุดผิดที่ ให้ลบรายงานนี้แล้วแจ้งใหม่'}
+            </p>
             <EditReportForm
               id={r.id}
               defaults={{

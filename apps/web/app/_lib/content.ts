@@ -1,8 +1,10 @@
 import 'server-only';
 import { getDb, hazardEvents, news } from '@jamlongpai/db';
-import { and, asc, desc, eq, lte } from 'drizzle-orm';
+import { EVENTS, type EventEntry } from '@jamlongpai/db/events';
+import { and, desc, eq, lte } from 'drizzle-orm';
 import { cache } from 'react';
-import { events as fallbackEvents, type HazardEvent, toEvent } from '../_home/content';
+import { type HazardEvent, look } from '../_home/content';
+import { type Article, type Inline, parseArticle, parseInline, plainText } from './article';
 
 /** How long a public page keeps its database content before rebuilding it (seconds). */
 export const CONTENT_REVALIDATE = 300;
@@ -10,9 +12,11 @@ export const CONTENT_REVALIDATE = 300;
 export interface NewsItem {
   slug: string;
   title: string;
+  /** Without markup. */
   summary: string;
-  /** Paragraphs, in order. */
-  paragraphs: string[];
+  /** The same summary with its highlights (see article.ts). */
+  summaryMarked: Inline[];
+  article: Article;
   hazard: string | null;
   coverUrl: string | null;
   coverCredit: string | null;
@@ -22,7 +26,7 @@ export interface NewsItem {
 }
 
 // Public pages must still render when the database is down (or not started on a dev machine):
-// news is then empty and the events fall back to the copy the seed came from.
+// news is then empty and the events fall back to the list the seed came from.
 async function orElse<T>(what: string, run: () => Promise<T>, fallback: T): Promise<T> {
   try {
     return await run();
@@ -38,11 +42,9 @@ function toNews(r: typeof news.$inferSelect): NewsItem {
   return {
     slug: r.slug,
     title: r.title,
-    summary: r.summary,
-    paragraphs: r.body
-      .split(/\n\s*\n/)
-      .map((p) => p.trim())
-      .filter(Boolean),
+    summary: plainText(r.summary),
+    summaryMarked: parseInline(r.summary),
+    article: parseArticle(r.body),
     hazard: r.hazard,
     coverUrl: r.coverUrl,
     // A picture is shown only with its credit.
@@ -79,21 +81,46 @@ export const getNews = cache(
     ),
 );
 
-/** Real hazard events: recurring ones first ("ทุกปี" sorts after digits), then the most recent year. */
-export const listEvents = cache(
-  (): Promise<HazardEvent[]> =>
+/** Every real event of /history, newest first. */
+export const listHistory = cache(
+  (): Promise<EventEntry[]> =>
     orElse(
       'hazard events',
       async () => {
-        const rows = await getDb()
-          .select()
-          .from(hazardEvents)
-          .orderBy(desc(hazardEvents.yearLabel), asc(hazardEvents.title));
-        return rows.length ? rows.map(toEvent) : fallbackEvents;
+        const rows = await getDb().select().from(hazardEvents).orderBy(desc(hazardEvents.startedOn));
+        const entries = rows.flatMap((r) =>
+          r.details
+            ? {
+                ...r.details,
+                slug: r.slug,
+                hazard: r.hazard,
+                year: r.yearLabel,
+                startedOn: r.startedOn ?? '',
+                place: r.placeName ?? '',
+                title: r.title,
+                summary: r.summary,
+              }
+            : [],
+        );
+        return entries.length ? entries : EVENTS;
       },
-      fallbackEvents,
+      EVENTS,
     ),
 );
+
+/** The few events the home page and the menu show. */
+export const listFeaturedEvents = async (): Promise<HazardEvent[]> =>
+  (await listHistory())
+    .filter((e) => e.featured)
+    .map((e) => ({
+      slug: e.slug,
+      hazard: e.hazard,
+      ...look(e.hazard),
+      year: e.year,
+      title: e.title,
+      desc: plainText(e.summary),
+      source: e.sources.map(([name]) => name).join(', '),
+    }));
 
 const dateFmt = new Intl.DateTimeFormat('th-TH', { dateStyle: 'medium', timeZone: 'Asia/Bangkok' });
 /** "26 พ.ย. 2569" */

@@ -5,10 +5,12 @@
  */
 import { sql } from 'drizzle-orm';
 import {
+  boolean,
   date,
   geometry,
   index,
   integer,
+  jsonb,
   pgEnum,
   pgTable,
   primaryKey,
@@ -17,6 +19,7 @@ import {
   uniqueIndex,
   uuid,
 } from 'drizzle-orm/pg-core';
+import type { EventDetails } from './events';
 
 /** user = anyone who signed up; moderator = our team and volunteers from other agencies who check reports; agency = API access (later). */
 export const userRole = pgEnum('user_role', ['user', 'moderator', 'admin', 'agency']);
@@ -29,6 +32,7 @@ export const hazardType = pgEnum('hazard_type', [
   'landslide',
   'tsunami',
   'accident',
+  'storm',
 ]);
 export const newsStatus = pgEnum('news_status', ['draft', 'published', 'hidden']);
 /** What a citizen saw (N1). Labels in Thai live in apps/web/app/_lib/reports/labels.ts. */
@@ -40,8 +44,19 @@ export const reportCategory = pgEnum('report_category', [
   'dark_spot',
   'other',
 ]);
-/** pending → verified → forwarded → resolved; or rejected ("ไม่พบปัญหา"). */
-export const reportStatus = pgEnum('report_status', ['pending', 'verified', 'forwarded', 'resolved', 'rejected']);
+/**
+ * pending → verified → forwarded → resolved; needs_info waits for the reporter; rejected = "no problem
+ * found" (honest mistake); spam = false or abusive report (gives the reporter a strike).
+ */
+export const reportStatus = pgEnum('report_status', [
+  'pending',
+  'verified',
+  'forwarded',
+  'resolved',
+  'rejected',
+  'needs_info',
+  'spam',
+]);
 
 const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updated = () =>
@@ -64,6 +79,10 @@ export const users = pgTable(
     emailVerifiedAt: timestamp('email_verified_at', { withTimezone: true }),
     /** When the user accepted the privacy policy and terms (PDPA consent record). */
     termsAcceptedAt: timestamp('terms_accepted_at', { withTimezone: true }).notNull(),
+    /** False or abusive reports marked by moderators; three in a row suspend reporting (see admin-plan.md). */
+    strikes: integer('strikes').notNull().default(0),
+    /** No new reports or confirmations until then. */
+    suspendedUntil: timestamp('suspended_until', { withTimezone: true }),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -111,6 +130,8 @@ export const hazardEvents = pgTable(
   'hazard_events',
   {
     id: uuid('id').primaryKey().defaultRandom(),
+    /** URL name: /history/<slug>. */
+    slug: text('slug').notNull().unique(),
     hazard: hazardType('hazard').notNull(),
     title: text('title').notNull(),
     summary: text('summary').notNull(),
@@ -126,6 +147,8 @@ export const hazardEvents = pgTable(
     imageCredit: text('image_credit'),
     sourceName: text('source_name').notNull(),
     sourceUrl: text('source_url'),
+    /** Figures, what to do, photo and every source. /history lists only events that have this. */
+    details: jsonb('details').$type<EventDetails>(),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -187,6 +210,10 @@ export const riskReports = pgTable(
     reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
     /** How many other people pressed "เจอเหมือนกัน" (kept in step with report_confirms). */
     confirmCount: integer('confirm_count').notNull().default(0),
+    /** Moderators only; the reporter never sees it. */
+    internalNote: text('internal_note'),
+    /** From an account under 7 days old: two different moderators must verify it. */
+    needsTwoReviews: boolean('needs_two_reviews').notNull().default(false),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -210,6 +237,43 @@ export const reportConfirms = pgTable(
     createdAt: created(),
   },
   (t) => [primaryKey({ columns: [t.reportId, t.userId] })],
+);
+
+/** Each moderator's decision on a report, with the checklist they ticked (for the two-reviewer rule and the audit). */
+export const reportReviews = pgTable(
+  'report_reviews',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    reportId: uuid('report_id')
+      .notNull()
+      .references(() => riskReports.id, { onDelete: 'cascade' }),
+    reviewerId: uuid('reviewer_id').references(() => users.id, { onDelete: 'set null' }),
+    decision: reportStatus('decision').notNull(),
+    /** Ids of the checklist items ticked (see apps/web/app/_lib/reports/labels.ts). */
+    checklist: jsonb('checklist').$type<string[]>().notNull().default([]),
+    createdAt: created(),
+  },
+  (t) => [index('report_reviews_report_idx').on(t.reportId, t.createdAt)],
+);
+
+/**
+ * Who did what in the admin pages, kept for good: report decisions, strikes, suspensions, role
+ * changes, news publishing. Rows are only ever added.
+ */
+export const auditLog = pgTable(
+  'audit_log',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    actorId: uuid('actor_id').references(() => users.id, { onDelete: 'set null' }),
+    /** e.g. report.verified, report.spam, user.suspended, news.published */
+    action: text('action').notNull(),
+    targetType: text('target_type').notNull(),
+    targetId: text('target_id'),
+    /** A short human-readable line, in Thai. */
+    summary: text('summary').notNull(),
+    createdAt: created(),
+  },
+  (t) => [index('audit_log_created_idx').on(t.createdAt)],
 );
 
 export type User = typeof users.$inferSelect;
