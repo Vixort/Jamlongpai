@@ -7,10 +7,11 @@ import type { MapReport } from '../../_lib/reports/queries';
 
 /**
  * The Bangkok base map for risk reports: OpenFreeMap's free vector tiles (OpenStreetMap data, no key)
- * drawn by MapLibre. Reports are coloured circles; your own reports still waiting for review are
+ * drawn by MapLibre, in OpenFreeMap's colourful "Bright" style. Reports are coloured circles; your own reports still waiting for review are
  * hollow. Tap empty map to drop a pin (drag it to adjust), tap a circle to open it.
  */
-const STYLE = 'https://tiles.openfreemap.org/styles/positron';
+// "Bright": colourful, with names and icons of shops, malls, schools and temples when zoomed in.
+const STYLE = 'https://tiles.openfreemap.org/styles/bright';
 const CENTER: [number, number] = [100.5231, 13.7466];
 const MAX_BOUNDS: [[number, number], [number, number]] = [
   [99.9, 13.2],
@@ -113,7 +114,8 @@ export function ReportMap({
           fitBoundsOptions: { maxZoom: 17 },
         });
         g.on('geolocate', () => cb.current.onLocate?.(null));
-        g.on('error', () => cb.current.onLocate?.('หาตำแหน่งไม่ได้ ตรวจว่าอนุญาตให้เว็บนี้ใช้ตำแหน่ง'));
+        g.on('error', (e: GeolocationPositionError) => cb.current.onLocate?.(locateError(e.code)));
+        g.on('outofmaxbounds', () => cb.current.onLocate?.('ตำแหน่งของคุณอยู่นอกกรุงเทพฯ พิมพ์ค้นหาสถานที่แทนได้'));
         m.addControl(g, 'top-right');
         geo.current = g;
         m.on('error', (e) => {
@@ -186,6 +188,11 @@ export function ReportMap({
         return c ? { lon: c.lng, lat: c.lat } : null;
       },
       locate() {
+        if (!window.isSecureContext || !('geolocation' in navigator)) {
+          cb.current.onLocate?.(locateError(0));
+          return;
+        }
+        cb.current.onLocate?.(null);
         if (!geo.current?.trigger()) cb.current.onLocate?.('แผนที่ยังโหลดไม่เสร็จ ลองอีกครั้ง');
       },
     };
@@ -255,6 +262,15 @@ export function ReportMap({
       )}
     </div>
   );
+}
+
+/** Why the browser gave no position, and what to do instead (0: no location in this page at all). */
+function locateError(code: number): string {
+  const search = 'พิมพ์ชื่อสถานที่ในช่องค้นหาแทน หรือเลื่อนแผนที่ไปเอง';
+  if (code === 1) return `เบราว์เซอร์ไม่อนุญาตให้เว็บนี้ใช้ตำแหน่ง เปิดสิทธิ์ “ตำแหน่ง” ในการตั้งค่าเว็บไซต์ของเบราว์เซอร์ หรือ${search}`;
+  if (code === 2) return `เครื่องนี้หาตำแหน่งไม่ได้ (คอมพิวเตอร์ส่วนใหญ่ไม่มี GPS) ${search}`;
+  if (code === 3) return `หาตำแหน่งนานเกินไป ลองอีกครั้งตรงที่มีสัญญาณ หรือ${search}`;
+  return `หน้านี้ใช้ตำแหน่งไม่ได้ (ต้องเปิดผ่าน https) ${search}`;
 }
 
 /** Prefer Thai names where OpenStreetMap has them. */

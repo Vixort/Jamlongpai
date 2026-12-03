@@ -16,6 +16,7 @@ import {
   thaiDateTime,
 } from '../../_lib/reports/labels';
 import type { MapReport } from '../../_lib/reports/queries';
+import { PlaceSearch } from './PlaceSearch';
 import { type FlyTarget, type MapApi, type Point, ReportMap } from './ReportMap';
 
 /** Metres between two points (good enough at city scale). */
@@ -120,6 +121,12 @@ export function ReportClient({ reports, focusId }: { reports: MapReport[]; focus
     if (mode === 'form') setDraft({ lon, lat });
     else startForm({ lon, lat });
   }
+  /** A place found by name: go there; while filling a report the pin goes there too. */
+  function onFound(p: Point) {
+    setLocErr(null);
+    if (mode === 'form') setDraft(p);
+    setFly({ ...p, zoom: 17, key: Date.now() });
+  }
   function onSelect(id: string) {
     if (mode === 'form' || mode === 'placing') return;
     setMode('idle');
@@ -148,7 +155,7 @@ export function ReportClient({ reports, focusId }: { reports: MapReport[]; focus
           className="pointer-events-none absolute inset-x-0 top-0 flex flex-col items-center justify-center"
           style={{ bottom: padding.bottom ?? 0 }}
         >
-          <p className="absolute top-4 rounded-full bg-ink px-4 py-2 text-[14px] text-white shadow-lg">
+          <p className="absolute top-[72px] rounded-full bg-ink px-4 py-2 text-[14px] text-white shadow-lg">
             เลื่อนแผนที่ให้หมุดอยู่ตรงจุดที่พบ
           </p>
           <svg
@@ -169,8 +176,15 @@ export function ReportClient({ reports, focusId }: { reports: MapReport[]; focus
         </div>
       )}
 
+      <PlaceSearch
+        onPick={onFound}
+        className={`absolute top-3 right-14 left-3 z-20 lg:top-6 lg:right-auto lg:left-[468px] lg:w-[min(380px,calc(100%-560px))] ${
+          mode === 'done' ? 'hidden lg:block' : ''
+        }`}
+      />
+
       {selected && mode === 'idle' && (
-        <div className="absolute top-4 right-16 hidden w-[340px] lg:block">
+        <div className="absolute top-24 right-16 hidden w-[340px] lg:block">
           <ReportCard r={selected} onClose={() => setSelectedId(null)} />
         </div>
       )}
@@ -298,7 +312,9 @@ function Intro({
           href="/reports/mine"
           className="flex min-h-11 flex-none items-center gap-1.5 rounded-full border border-line bg-white px-3.5 font-semibold text-[14px] text-ink no-underline hover:bg-paper"
         >
-          <span className="hidden sm:inline">รายงาน</span>ของฉัน
+          <span>
+            <span className="hidden sm:inline">รายงาน</span>ของฉัน
+          </span>
           {myPending > 0 && (
             <span className="rounded-full bg-[#FCE9C8] px-2 text-[12.5px] text-[#7A4D0B]">{myPending} รอตรวจ</span>
           )}
