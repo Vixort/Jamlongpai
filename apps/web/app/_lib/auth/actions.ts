@@ -9,7 +9,16 @@ import { deletePhoto } from '../reports/photos';
 import { burnTime, hashPassword, needsRehash, verifyPassword } from './password';
 import { blocked, clear, hit, waitText } from './rate-limit';
 import { endOtherSessions, endSession, endSessionById, getCurrentUser, startSession } from './session';
-import { cleanEmail, cleanUsername, emailError, passwordError, safeNext, usernameError } from './validate';
+import {
+  cleanDisplayName,
+  cleanEmail,
+  cleanUsername,
+  DISPLAY_NAME_MAX,
+  emailError,
+  passwordError,
+  safeNext,
+  usernameError,
+} from './validate';
 
 /** What a form gets back: one message for the whole form, per-field messages, and what to fill back in. */
 export interface FormState {
@@ -121,6 +130,21 @@ export async function login(_: FormState, form: FormData): Promise<FormState> {
 export async function logout() {
   await endSession();
   redirect('/');
+}
+
+/** An empty name goes back to showing the username. */
+export async function changeDisplayName(_: FormState, form: FormData): Promise<FormState> {
+  const me = await getCurrentUser();
+  if (!me) redirect('/login?next=/account');
+  const name = cleanDisplayName(form.get('displayName'));
+  if ([...name].length > DISPLAY_NAME_MAX)
+    return { fields: { displayName: `ชื่อที่แสดงยาวได้ไม่เกิน ${DISPLAY_NAME_MAX} ตัวอักษร` }, values: { displayName: name } };
+  await getDb()
+    .update(users)
+    .set({ displayName: name || null })
+    .where(eq(users.id, me.id));
+  revalidatePath('/account');
+  return { ok: 'บันทึกชื่อแล้ว', values: { displayName: name } };
 }
 
 export async function changePassword(_: FormState, form: FormData): Promise<FormState> {

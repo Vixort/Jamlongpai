@@ -3,7 +3,6 @@
 import dynamic from 'next/dynamic';
 import Link from 'next/link';
 import { useEffect, useMemo, useState } from 'react';
-import { LogoMark } from '../../_components/site/Logo';
 import { clockAt, drillFor, type TsunamiDrill } from '../_lib/drills';
 import { type LoadedPlace, loadPlace } from '../_lib/model';
 import { evacPath, FRAME_S, seaLevel, tCell, WALK_MS } from '../_lib/tsunami';
@@ -12,6 +11,7 @@ import { depthAt, useTsunami } from '../_lib/useTsunami';
 import type { Phase } from './DrillClient';
 import { DrillDebrief } from './DrillDebrief';
 import { DrillPanel } from './DrillPanel';
+import { HomeLink } from './HomeLink';
 import type { SceneLine, ScenePin } from './TerrainScene';
 
 const TerrainScene = dynamic(() => import('./TerrainScene'), {
@@ -287,14 +287,10 @@ export function TsunamiDrillClient({ slug }: { slug: string }) {
       </section>
 
       <header className="pointer-events-none absolute inset-x-0 top-0 flex flex-wrap items-start gap-2 p-3 md:gap-3 md:p-5">
-        <Link
-          href="/"
-          aria-label="หน้าแรก"
-          className={`pointer-events-auto flex min-h-11 items-center gap-2 rounded-full px-3 ${glass}`}
-        >
-          <LogoMark />
-          <span className="hidden font-semibold text-[14px] sm:inline">ซ้อมรับมือ · {drill.title}</span>
-        </Link>
+        <HomeLink />
+        <p className={`hidden min-h-[46px] items-center rounded-full px-4 font-semibold text-[14px] lg:flex ${glass}`}>
+          ซ้อมรับมือ · {drill.title}
+        </p>
         <nav aria-label="โหมด" className={`pointer-events-auto flex rounded-full p-1 ${glass}`}>
           <Link
             href={`/simulate/${slug}/tsunami`}

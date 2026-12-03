@@ -35,6 +35,16 @@ export function passwordError(p: string, username?: string): string | null {
   return null;
 }
 
+export const DISPLAY_NAME_MAX = 40;
+
+/** Any script is fine; control and invisible characters are not, and runs of spaces become one. */
+export function cleanDisplayName(v: unknown): string {
+  return String(v ?? '')
+    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 /** Only a path on this site, so `?next=` can't send someone to another website after signing in. */
 export function safeNext(v: unknown, fallback = '/menu'): string {
   const s = String(v ?? '');

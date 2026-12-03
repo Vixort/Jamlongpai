@@ -15,7 +15,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
   const asked = reports.filter((r) => r.status === 'needs_info').length;
 
   return (
-    <div className="flex w-full max-w-[960px] flex-col gap-5 px-4 py-8 md:px-0 md:py-10">
+    <div className="flex w-full flex-col gap-5 px-4 py-8 md:px-0 md:py-10">
       <div className="flex flex-wrap items-end justify-between gap-3">
         <div className="flex flex-col gap-1">
           <h1 className="font-bold text-[30px] md:text-[34px]">รายงานของฉัน</h1>
@@ -55,7 +55,7 @@ export default async function Page({ searchParams }: { searchParams: Promise<{ d
           </p>
         </div>
       ) : (
-        <ul className="flex flex-col gap-3">
+        <ul className="grid gap-3 lg:grid-cols-2">
           {reports.map((r) => (
             <li key={r.id}>
               <Link

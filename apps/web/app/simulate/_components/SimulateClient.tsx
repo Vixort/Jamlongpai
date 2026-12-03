@@ -29,7 +29,6 @@ import { HazardNav } from './HazardNav';
 import { MissionSection } from './MissionSection';
 import { PlacePicker } from './PlacePicker';
 import { type Probe, ProbeCard, type ProbeRoute } from './ProbeCard';
-import { QualityMenu } from './QualityMenu';
 import { loadPref, type QualityPref, savePref } from './quality';
 import { SceneMenu } from './SceneMenu';
 import { SettingsSection } from './SettingsSection';
@@ -351,11 +350,15 @@ export function SimulateClient({ slug }: { slug: string }) {
         ) : (
           <StageMessage text={error ? 'โหลดข้อมูลเมืองไม่สำเร็จ ลองรีเฟรชหน้าอีกครั้ง' : 'กำลังโหลดข้อมูลเมือง…'} />
         )}
-        <div className="pointer-events-none absolute inset-x-0 top-0 flex items-start justify-between gap-2 p-3 md:gap-3 md:p-6">
-          <PlacePicker current={slug} />
+        {/* Below lg the hazard and mode switches drop to a second row. */}
+        <div className="pointer-events-none absolute inset-x-0 top-0 z-20 flex flex-wrap items-start gap-2 p-3 md:px-6 md:py-5 lg:gap-2.5">
+          <div className="min-w-0 grow basis-[calc(100%-54px)] md:basis-[calc(100%-108px)] lg:grow-0 lg:basis-auto">
+            <PlacePicker current={slug} />
+          </div>
+          <HazardNav slug={slug} current="flood" className="order-1 flex lg:order-none" />
           <nav
             aria-label="โหมด"
-            className="pointer-events-auto flex shrink-0 rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] p-1 backdrop-blur-[16px]"
+            className="pointer-events-auto order-1 ml-auto flex shrink-0 lg:order-none rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] p-1 backdrop-blur-[16px]"
           >
             <span
               aria-current="page"
@@ -372,33 +375,9 @@ export function SimulateClient({ slug }: { slug: string }) {
           </nav>
           <button
             type="button"
-            onClick={() => setView((v) => (v === '2d' ? '3d' : '2d'))}
-            aria-label={view === '2d' ? 'ดูเมือง 3 มิติ' : 'ดูแผนที่ 2 มิติ'}
-            title={view === '2d' ? 'ดูเมือง 3 มิติ' : 'ดูแผนที่ 2 มิติ (ลื่นกว่า)'}
-            className="pointer-events-auto ml-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="hidden size-4 md:block"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-              strokeLinejoin="round"
-            >
-              {view === '2d' ? (
-                <path d="M12 3 3 8l9 5 9-5-9-5ZM3 8v8l9 5 9-5V8M12 13v8" />
-              ) : (
-                <path d="M3 6.5 9 4l6 2.5L21 4v13.5L15 20l-6-2.5L3 20V6.5ZM9 4v13.5M15 6.5V20" />
-              )}
-            </svg>
-            <span className="font-mono">{view === '2d' ? '3D' : '2D'}</span>
-          </button>
-          <button
-            type="button"
             onClick={share}
             aria-label="แชร์ฉากนี้"
-            className="pointer-events-auto flex min-h-11 min-w-11 shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
+            className="pointer-events-auto hidden h-[46px] min-w-[46px] shrink-0 cursor-pointer items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] md:flex backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] xl:px-4"
           >
             <svg
               aria-hidden="true"
@@ -413,66 +392,15 @@ export function SimulateClient({ slug }: { slug: string }) {
               <circle cx="18" cy="19" r="2.5" />
               <path d="m8.2 10.8 7.6-4.4M8.2 13.2l7.6 4.4" />
             </svg>
-            <span aria-live="polite" className="sr-only md:not-sr-only">
+            <span aria-live="polite" className="sr-only xl:not-sr-only">
               {copied ? 'คัดลอกลิงก์แล้ว' : 'แชร์'}
             </span>
           </button>
-          <button
-            type="button"
-            aria-pressed={sound}
-            aria-label="เสียงฝน"
-            onClick={() => setSound((v) => !v)}
-            className="pointer-events-auto hidden min-h-11 min-w-11 shrink-0 cursor-pointer md:flex items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)] md:px-4"
-          >
-            <svg
-              aria-hidden="true"
-              viewBox="0 0 24 24"
-              className="size-4"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth={2}
-            >
-              <path d="M4 9h4l5-4v14l-5-4H4z" strokeLinejoin="round" />
-              {sound ? <path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12" /> : <path d="m17 9 5 6M22 9l-5 6" />}
-            </svg>
-            <span className="sr-only md:not-sr-only">{sound ? 'เสียงเปิด' : 'เสียงปิด'}</span>
-          </button>
-          {view === '3d' && (
-            <button
-              type="button"
-              aria-pressed={night}
-              onClick={() => setNight((n) => !n)}
-              className="pointer-events-auto hidden min-h-11 min-w-11 shrink-0 cursor-pointer md:flex items-center justify-center gap-2 whitespace-nowrap rounded-full border border-white/16 bg-[rgba(14,31,29,0.55)] px-3 font-semibold md:px-4 text-[#F2F6F4] text-[14px] backdrop-blur-[16px] hover:bg-[rgba(14,31,29,0.75)]"
-            >
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 24 24"
-                className="size-4"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth={2}
-              >
-                {night ? (
-                  <path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5Z" strokeLinejoin="round" />
-                ) : (
-                  <>
-                    <circle cx="12" cy="12" r="4" />
-                    <path
-                      d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"
-                      strokeLinecap="round"
-                    />
-                  </>
-                )}
-              </svg>
-              <span className="sr-only md:not-sr-only">{night ? 'กลางคืน' : 'กลางวัน'}</span>
-            </button>
-          )}
-          {view === '3d' && (
-            <div className="hidden md:contents">
-              <QualityMenu pref={qualityPref} onPref={pickQuality} />
-            </div>
-          )}
           <SceneMenu
+            view={view}
+            onView={() => setView((v) => (v === '2d' ? '3d' : '2d'))}
+            copied={copied}
+            onShare={share}
             sound={sound}
             onSound={() => setSound((v) => !v)}
             night={view === '3d' ? night : null}
@@ -480,7 +408,6 @@ export function SimulateClient({ slug }: { slug: string }) {
             quality={view === '3d' ? qualityPref : null}
             onQuality={pickQuality}
           />
-          <HazardNav slug={slug} current="flood" className="hidden md:flex" />
         </div>
         {place && view === '3d' && <Suggest2D active={qualityPref === 'auto'} onSwitch={() => setView('2d')} />}
         {place && (

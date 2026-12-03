@@ -44,7 +44,7 @@ export function Suggest2D({ active, onSwitch }: { active: boolean; onSwitch: () 
   return (
     <div
       role="status"
-      className="absolute top-20 right-3 z-10 flex max-w-[300px] flex-col gap-2 rounded-[16px] border border-white/16 bg-[rgba(14,31,29,0.92)] p-3 text-[#F2F6F4] text-[14px] md:top-24 md:right-6"
+      className="absolute top-[124px] right-3 z-10 flex max-w-[300px] flex-col gap-2 rounded-[16px] border border-white/16 bg-[rgba(14,31,29,0.92)] p-3 text-[#F2F6F4] text-[14px] md:top-[132px] md:right-6 lg:top-24"
     >
       <p>เครื่องนี้แสดงเมือง 3 มิติได้ช้า ลองดูน้ำท่วมแบบแผนที่ 2 มิติไหม ลื่นกว่ามาก</p>
       <div className="flex gap-2">

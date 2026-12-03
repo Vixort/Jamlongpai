@@ -74,7 +74,7 @@ export function ToolPalette({
   const current = TOOLS.find((t) => t.id === mode);
   const full = count >= max && mode !== 'probe' && mode !== 'erase';
   return (
-    <div className="pointer-events-none absolute top-20 left-3 flex max-w-[calc(100%-24px)] items-start gap-2 md:top-24 md:left-6">
+    <div className="pointer-events-none absolute top-[124px] left-3 flex max-w-[calc(100%-24px)] items-start gap-2 md:top-[132px] md:left-6 lg:top-24">
       <fieldset
         aria-label="เครื่องมือ"
         className="pointer-events-auto flex flex-col gap-1 rounded-[18px] border border-white/16 bg-[rgba(14,31,29,0.7)] p-1 backdrop-blur-[16px]"

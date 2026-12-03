@@ -35,6 +35,12 @@ export function forgetMe() {
   window.dispatchEvent(new Event('jlp:signed-out'));
 }
 
+/** Asks again at once, after the person changes their own name. */
+export function refreshMe() {
+  last = undefined;
+  window.dispatchEvent(new Event('jlp:me-changed'));
+}
+
 /** The signed-in person. Asked again on each page change, so signing in or out shows straight away. */
 export function useMe(): MeState {
   const pathname = usePathname();
@@ -43,9 +49,12 @@ export function useMe(): MeState {
     let live = true;
     ask(pathname).then((m) => live && setMe(m));
     const out = () => setMe(null);
+    const changed = () => void ask(pathname).then((m) => live && setMe(m));
+    window.addEventListener('jlp:me-changed', changed);
     window.addEventListener('jlp:signed-out', out);
     return () => {
       live = false;
+      window.removeEventListener('jlp:me-changed', changed);
       window.removeEventListener('jlp:signed-out', out);
     };
   }, [pathname]);

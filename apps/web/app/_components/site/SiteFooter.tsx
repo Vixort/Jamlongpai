@@ -1,10 +1,10 @@
 import Link from 'next/link';
 import { LogoMark } from './Logo';
-import { APP_NAV, INFO_NAV, type NavItem, SITE_NAV } from './nav';
+import { INFO_NAV, MY_NAV, type NavItem, SITE_NAV } from './nav';
 
 const columns: { title: string; links: Pick<NavItem, 'href' | 'label'>[] }[] = [
   { title: 'จำลองและเรียนรู้', links: SITE_NAV.filter((n) => !n.member) },
-  { title: 'สมาชิก', links: APP_NAV.filter((n) => ['/report', '/reports/mine', '/account'].includes(n.href)) },
+  { title: 'สมาชิก', links: [...SITE_NAV.filter((n) => n.member), ...MY_NAV] },
   { title: 'เกี่ยวกับ', links: INFO_NAV },
 ];
 

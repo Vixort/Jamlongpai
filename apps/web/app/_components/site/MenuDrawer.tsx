@@ -6,14 +6,13 @@ import { type ReactNode, useEffect, useRef } from 'react';
 import { logout } from '../../_lib/auth/actions';
 import { Avatar } from './AccountMenu';
 import { LogoMark } from './Logo';
-import { APP_NAV, HOME_ICON, INFO_NAV, isActive, NavIcon, SITE_NAV } from './nav';
+import { HOME_ICON, INFO_NAV, isActive, myNav, NavIcon, SITE_NAV } from './nav';
 import { SiteSearch } from './SiteSearch';
 import { forgetMe, useMe } from './useMe';
 
 /**
  * The site menu as a side panel: every main section, sign-in and the info pages. A native `<dialog>`
- * keeps focus inside, closes on Esc and makes the page behind inert. Used by the header on phones
- * and by the simulator's logo button.
+ * keeps focus inside, closes on Esc and makes the page behind inert. Used by the header on phones.
  */
 export function MenuDrawer({
   children,
@@ -27,6 +26,8 @@ export function MenuDrawer({
   const dialog = useRef<HTMLDialogElement>(null);
   const pathname = usePathname();
   const me = useMe();
+  // The same first link as the header's tabs.
+  const home = me ? '/menu' : '/';
   const close = () => dialog.current?.close();
 
   // A link to another page closes the panel once that page shows.
@@ -80,9 +81,9 @@ export function MenuDrawer({
             </button>
           </div>
           <SiteSearch className="mb-2" />
-          <Link href="/" aria-current={pathname === '/' ? 'page' : undefined} className={link(pathname === '/')}>
+          <Link href={home} aria-current={pathname === home ? 'page' : undefined} className={link(pathname === home)}>
             <NavIcon>{HOME_ICON}</NavIcon>
-            หน้าแรก
+            วันนี้
           </Link>
           {SITE_NAV.map((n) => {
             const on = isActive(pathname, n.href);
@@ -109,7 +110,7 @@ export function MenuDrawer({
                   {me.displayName && <span className="block text-[13px]">@{me.username}</span>}
                 </span>
               </p>
-              {APP_NAV.filter((n) => n.href !== '/report' && n.href !== '/news').map((n) => {
+              {myNav(me.role).map((n) => {
                 const on = isActive(pathname, n.href);
                 return (
                   <Link key={n.href} href={n.href} aria-current={on ? 'page' : undefined} className={link(on)}>

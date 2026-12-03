@@ -18,7 +18,7 @@ export default async function Page({ params }: { params: Promise<{ id: string }>
   const photo = r.photo ? photoUrl(r.id, r.photo) : null;
 
   return (
-    <div className="flex w-full max-w-[760px] flex-col gap-5 px-4 py-8 md:px-0 md:py-10">
+    <div className="mx-auto flex w-full max-w-[760px] flex-col gap-5 px-4 py-8 md:px-0 md:py-10">
       <Link href="/reports/mine" className="w-fit font-semibold text-primary">
         ‹ รายงานของฉัน
       </Link>

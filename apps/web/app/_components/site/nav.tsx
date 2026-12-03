@@ -47,17 +47,16 @@ export const SITE_NAV: NavItem[] = [
   { href: '/report', label: 'แจ้งจุดเสี่ยง', icon: I.report, member: true },
 ];
 
-/** Signed-in sections: the sidebar on wide screens, the tab bar on phones. */
-export const APP_NAV: NavItem[] = [
-  { href: '/menu', label: 'เมนูหลัก', icon: I.menu },
-  { href: '/report', label: 'แจ้งจุดเสี่ยง', icon: I.report },
+/** The person's own pages: the header's account menu and the drawer. */
+export const MY_NAV: NavItem[] = [
+  { href: '/account', label: 'บัญชีของฉัน', icon: I.account },
   { href: '/reports/mine', label: 'รายงานของฉัน', icon: I.mine },
-  { href: '/news', label: 'ข่าวสาร', icon: I.news },
-  { href: '/account', label: 'บัญชี', icon: I.account },
 ];
 
-/** Only for moderators and admins (shown in the sidebar and on the account page). */
-export const MOD_NAV: NavItem[] = [{ href: '/admin', label: 'ผู้ดูแลระบบ', icon: I.review }];
+const MOD_NAV: NavItem[] = [{ href: '/admin', label: 'ผู้ดูแลระบบ', icon: I.review }];
+
+/** `MY_NAV`, plus the review desk for moderators and admins. */
+export const myNav = (role: string) => (role === 'moderator' || role === 'admin' ? [...MY_NAV, ...MOD_NAV] : MY_NAV);
 
 export const HOME_ICON = I.home;
 

@@ -3,9 +3,8 @@
 import type { HazardId } from '@jamlongpai/ui';
 import { useRouter } from 'next/navigation';
 import { useEffect, useId, useRef, useState } from 'react';
-import { LogoMark } from '../../_components/site/Logo';
-import { MenuDrawer } from '../../_components/site/MenuDrawer';
 import { featuredPlaces, placeHref, statusLabel } from '../../hazards';
+import { HomeLink } from './HomeLink';
 
 const TILE: Record<string, { bg: string; bars: number[] }> = {
   'dindaeng-ratchathewi': { bg: '#1F5F8F', bars: [14, 24, 18, 30] },
@@ -49,9 +48,7 @@ export function PlacePicker({ current, hazard = 'flood' }: { current: string; ha
 
   return (
     <div ref={root} className="pointer-events-auto relative flex items-center gap-2">
-      <MenuDrawer label="เปิดเมนูเว็บไซต์" className={`flex cursor-pointer rounded-full p-1.5 ${glass}`}>
-        <LogoMark size={32} round />
-      </MenuDrawer>
+      <HomeLink />
       <button
         type="button"
         aria-haspopup="dialog"
@@ -87,12 +84,6 @@ export function PlacePicker({ current, hazard = 'flood' }: { current: string; ha
           className="fixed inset-x-0 bottom-0 z-30 flex max-h-[80vh] flex-col gap-3 overflow-y-auto rounded-t-[22px] border border-white/18 bg-[rgba(14,31,29,0.94)] p-4 shadow-[0_24px_60px_rgba(0,0,0,0.45)] backdrop-blur-[18px] md:absolute md:inset-x-auto md:top-[58px] md:bottom-auto md:left-0 md:w-[400px] md:rounded-[20px]"
         >
           <span aria-hidden="true" className="mx-auto h-1 w-10 rounded-full bg-white/30 md:hidden" />
-          <div className="flex gap-1 rounded-full border border-white/16 p-1 md:hidden" aria-hidden="true">
-            <span className="flex-1 rounded-full bg-[#F2F6F4] py-2 text-center font-semibold text-[#0E1F1D]">
-              น้ำท่วม
-            </span>
-            <span className="flex-1 py-2 text-center text-[#C9D6D1]">ไฟไหม้ · เร็วๆ นี้</span>
-          </div>
           <div className="relative">
             <svg
               width="18"

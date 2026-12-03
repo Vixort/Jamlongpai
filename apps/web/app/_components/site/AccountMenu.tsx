@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import { logout } from '../../_lib/auth/actions';
-import { NavIcon } from './nav';
+import { myNav, NavIcon } from './nav';
 import { forgetMe, type MeState } from './useMe';
 
 /** First letter of the username in a circle, the person's mark in the header. */
@@ -79,22 +79,14 @@ export function AccountMenu({ me }: { me: MeState }) {
           เข้าสู่ระบบเป็น <span className="font-semibold text-ink">@{me.username}</span>
         </p>
         <ul className="flex flex-col pt-1">
-          <li>
-            <Link href="/menu" className={item}>
-              เมนูหลัก
-            </Link>
-          </li>
-          <li>
-            <Link href="/reports/mine" className={item}>
-              รายงานของฉัน
-            </Link>
-          </li>
-          <li>
-            <Link href="/account" className={item}>
-              บัญชีของฉัน
-            </Link>
-          </li>
-          <li>
+          {myNav(me.role).map((n) => (
+            <li key={n.href}>
+              <Link href={n.href} className={item}>
+                {n.label}
+              </Link>
+            </li>
+          ))}
+          <li className="mt-1 border-line border-t pt-1">
             <form action={logout} onSubmit={forgetMe}>
               <button type="submit" className={item}>
                 ออกจากระบบ
