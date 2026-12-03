@@ -15,7 +15,7 @@ export type Photo = {
   hazard: 'flood' | 'quake' | 'pm25' | 'wildfire' | 'fire' | 'city';
   year?: string;
   author: string;
-  license: 'Public domain' | 'CC BY 2.0' | 'CC BY 4.0' | 'CC BY-SA 3.0' | 'CC BY-SA 4.0';
+  license: 'Public domain' | 'CC0' | 'CC BY 2.0' | 'CC BY 4.0' | 'CC BY-SA 3.0' | 'CC BY-SA 4.0';
   /** The file's page on Wikimedia Commons. */
   page: string;
   /** What we changed, if anything (the CC licences ask for it to be said). */
@@ -29,6 +29,7 @@ const commons = (file: string) =>
 
 export const licenseUrl: Record<Photo['license'], string | null> = {
   'Public domain': null,
+  CC0: 'https://creativecommons.org/publicdomain/zero/1.0/',
   'CC BY 2.0': 'https://creativecommons.org/licenses/by/2.0/',
   'CC BY 4.0': 'https://creativecommons.org/licenses/by/4.0/',
   'CC BY-SA 3.0': 'https://creativecommons.org/licenses/by-sa/3.0/',
@@ -204,6 +205,73 @@ export const photos = {
     license: 'CC BY-SA 3.0',
     page: commons('Burning mountains Thailand.JPG'),
   },
+  placeDindaeng: {
+    src: '/photos/place-dindaeng.webp',
+    width: 1280,
+    height: 852,
+    alt: 'วงเวียนอนุสาวรีย์ชัยสมรภูมิ รถแท็กซี่และรถเมล์วิ่งรอบ มีตึกสูงอยู่ด้านหลัง',
+    caption: 'วงเวียนอนุสาวรีย์ชัยสมรภูมิ',
+    hazard: 'city',
+    author: 'Hans-Jürgen Neubert',
+    license: 'CC BY 4.0',
+    page: commons('Taxi Race Circle in Bangok 01.jpg'),
+  },
+  placeSiam: {
+    src: '/photos/place-siam.webp',
+    width: 1000,
+    height: 667,
+    alt: 'มุมสูงย่านปทุมวันและสยาม ตึกสำนักงานกับรางรถไฟฟ้าใต้ท้องฟ้าครึ้ม',
+    caption: 'ถนนพระราม 1 และย่านสยาม',
+    hazard: 'city',
+    author: 'Paolobon140',
+    license: 'CC0',
+    page: commons('Pathumwan rd and Siam area.jpg'),
+  },
+  placeLadprao: {
+    src: '/photos/place-ladprao.webp',
+    width: 1280,
+    height: 960,
+    alt: 'ถนนลาดพร้าวช่วงแยกลาดพร้าว 86 มองจากสะพานลอย มีรางรถไฟฟ้าสายสีเหลืองอยู่เหนือถนน',
+    caption: 'ถนนลาดพร้าว แยกลาดพร้าว 86',
+    hazard: 'city',
+    author: 'Dharmadana',
+    license: 'CC BY-SA 4.0',
+    page: commons('แยกลาดพร้าว 86.jpg'),
+  },
+  placeKhlongtoei: {
+    src: '/photos/place-khlongtoei.webp',
+    width: 1280,
+    height: 960,
+    alt: 'บ้านไม้หลังคาสังกะสีเรียงริมคลองในเขตคลองเตย มีคอนโดสูงอยู่ด้านหลัง',
+    caption: 'บ้านริมคลอง เขตคลองเตย',
+    hazard: 'city',
+    author: 'Christophe95',
+    license: 'CC BY-SA 4.0',
+    page: commons('Khlong in Khlong Toei District 1.jpg'),
+  },
+  placeDoiSuthep: {
+    src: '/photos/place-doisuthep.webp',
+    width: 1280,
+    height: 853,
+    alt: 'มองจากวัดพระธาตุดอยสุเทพลงไปเห็นป่าเชิงดอยและเมืองเชียงใหม่',
+    caption: 'เชียงใหม่ มองจากดอยสุเทพ',
+    hazard: 'city',
+    author: 'Starfizzure',
+    license: 'CC BY-SA 4.0',
+    page: commons('Chiang Mai from Wat Phra That Doi Suthep, January 2025.jpg'),
+    focus: '80% 50%',
+  },
+  placePatong: {
+    src: '/photos/place-patong.webp',
+    width: 1280,
+    height: 960,
+    alt: 'อ่าวป่าตอง ชายหาดยาวกับเรือหางยาว มีเมืองและภูเขาอยู่ด้านหลัง',
+    caption: 'อ่าวป่าตอง ภูเก็ต',
+    hazard: 'city',
+    author: 'Arnaud-Victor Monteux',
+    license: 'CC BY-SA 4.0',
+    page: commons('Patong Beach Phuket November 2012.jpg'),
+  },
 } satisfies Record<string, Photo>;
 
 export type PhotoId = keyof typeof photos;
@@ -219,3 +287,13 @@ export const hazardPhoto: Partial<Record<string, Photo>> = {
 
 /** The history list shows the event itself where we have it. */
 export const eventPhoto: Partial<Record<string, Photo>> = { ...hazardPhoto, fire: photos.fireSantika };
+
+/** A real photo of each place we simulate, for the place cards. */
+export const placePhoto: Partial<Record<string, Photo>> = {
+  'dindaeng-ratchathewi': photos.placeDindaeng,
+  'pathumwan-siam': photos.placeSiam,
+  'ladprao-wanghin': photos.placeLadprao,
+  khlongtoei: photos.placeKhlongtoei,
+  'doi-suthep': photos.placeDoiSuthep,
+  patong: photos.placePatong,
+};

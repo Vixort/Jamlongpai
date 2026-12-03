@@ -54,8 +54,9 @@ const EVENTS: NewEvent[] = [
 
 const TEAM = 'ทีมจำลองภัย';
 const OWN_PICTURE = 'ภาพจากแบบจำลองของทีมจำลองภัย';
+const AI_PICTURE = 'ภาพประกอบสร้างด้วย AI โดยทีมจำลองภัย';
 
-/** Project updates written by the team. Covers are renders from our own simulator. */
+/** Project updates written by the team. Covers are renders from our own simulator, or an AI illustration where there is nothing to render. */
 const NEWS: NewNews[] = [
   {
     slug: 'flood-sim-two-districts',
@@ -83,6 +84,8 @@ const NEWS: NewNews[] = [
       'บัญชีจะใช้กับฟีเจอร์แจ้งจุดเสี่ยงที่กำลังพัฒนา ซึ่งให้ปักหมุดจุดน้ำขังหรือจุดอันตรายใกล้บ้านบนแผนที่ และติดตามสถานะรายงานของตัวเองได้',
       'ในหน้าบัญชีของฉัน ดูได้ว่าเข้าสู่ระบบจากเครื่องไหนอยู่บ้าง ออกจากระบบทีละเครื่องได้ เปลี่ยนรหัสผ่าน หรือลบบัญชีพร้อมข้อมูลทั้งหมด เราเก็บข้อมูลเท่าที่จำเป็นและไม่เก็บหมายเลข IP',
     ].join('\n\n'),
+    coverUrl: '/news/accounts-open.webp',
+    coverCredit: AI_PICTURE,
     sourceName: TEAM,
     status: 'published',
     publishedAt: new Date('2026-11-25T10:00:00+07:00'),

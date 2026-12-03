@@ -3,6 +3,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import { LatestNews } from '../_components/news/NewsBlocks';
+import { PhotoCredit } from '../_components/PhotoCredit';
 import { NAV_ICONS, NavIcon } from '../_components/site/nav';
 import { SiteFooter } from '../_components/site/SiteFooter';
 import { SiteHeader } from '../_components/site/SiteHeader';
@@ -11,12 +12,13 @@ import { Rail } from '../_home/Rail';
 import { type Slide, Spotlight } from '../_home/Spotlight';
 import { requireUser } from '../_lib/auth/session';
 import { listEvents, listNews } from '../_lib/content';
+import { photos, placePhoto } from '../_lib/photos';
 import { lessons } from '../(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from '../hazards';
 
 const FIRST_SIM = '/simulate/dindaeng-ratchathewi';
 
-/** Pictures rendered from our own simulator, per place. */
+/** Pictures rendered from our own simulator, for the spotlight slides. */
 const placeImg: Record<string, string> = {
   'dindaeng-ratchathewi': '/home/sim-dindaeng.webp',
   'pathumwan-siam': '/home/sim-siam.webp',
@@ -44,14 +46,14 @@ const slides: Slide[] = [
     title: 'มหาอุทกภัย 2554 น้ำท่วมกรุงเทพฯ นานหลายสัปดาห์',
     cta: 'อ่านเรื่องนี้',
     href: '/history',
-    art: { id: 'flood', bg: '#163F5F' },
+    photo: photos.floodSandbag,
   },
   {
     kicker: 'ประวัติภัย · พ.ศ. 2568',
     title: 'แผ่นดินไหวจากเมียนมา รับรู้ได้ทั่วกรุงเทพฯ',
     cta: 'อ่านเรื่องนี้',
     href: '/history',
-    art: { id: 'quake', bg: '#3B2A5E' },
+    photo: photos.quakeEvacuate,
   },
   {
     kicker: 'แจ้งจุดเสี่ยง',
@@ -66,7 +68,7 @@ const slides: Slide[] = [
     title: 'ทำไมกรุงเทพฯ น้ำท่วมง่าย ทั้งที่มีท่อระบายน้ำ',
     cta: 'เริ่มเรียน',
     href: '/learn',
-    art: { id: 'pm25', bg: '#1E4A3F' },
+    photo: photos.floodStreet,
   },
 ];
 
@@ -224,7 +226,7 @@ export default async function MenuPage() {
           <Rail id="places" title="พื้นที่ที่จำลองได้" sub="แต่ละที่เราสร้างแบบจำลองเมือง 3 มิติไว้ให้แล้ว" more={{ href: FIRST_SIM }}>
             {featuredPlaces.map((p) => {
               const ready = p.status === 'ready';
-              const img = placeImg[p.slug];
+              const photo = placePhoto[p.slug];
               const art = p.hazardId !== 'tsunami' ? p.hazardId : undefined;
               const body = (
                 <>
@@ -232,11 +234,12 @@ export default async function MenuPage() {
                     className="relative aspect-[16/10] overflow-hidden border-line border-b"
                     style={{ background: art ? hazardStyle[art]?.tint : '#DCEBF2' }}
                   >
-                    {img ? (
+                    {photo ? (
                       <Image
-                        src={img}
-                        alt=""
+                        src={photo.src}
+                        alt={photo.alt}
                         fill
+                        style={{ objectPosition: photo.focus }}
                         sizes="(min-width: 1024px) 290px, (min-width: 768px) 45vw, 78vw"
                         className="object-cover transition-transform duration-500 group-hover:scale-[1.04] motion-reduce:transition-none"
                       />
@@ -272,7 +275,7 @@ export default async function MenuPage() {
                 </>
               );
               return (
-                <li key={p.slug}>
+                <li key={p.slug} className="group/place relative">
                   {ready ? (
                     <Link href={placeHref(p)} className={card}>
                       {body}
@@ -281,6 +284,13 @@ export default async function MenuPage() {
                     <div aria-disabled="true" className={`${card} hover:translate-y-0 hover:shadow-none`}>
                       {body}
                     </div>
+                  )}
+                  {/* Outside the card's link so the credit can link to the photo's page. */}
+                  {photo && (
+                    <PhotoCredit
+                      photo={photo}
+                      className="absolute top-2 right-2 max-w-[calc(100%-1rem)] truncate rounded bg-black/50 px-1.5 text-[11px] text-white/90 transition-transform duration-200 group-hover/place:-translate-y-1 motion-reduce:group-hover/place:translate-y-0"
+                    />
                   )}
                 </li>
               );

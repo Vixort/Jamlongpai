@@ -3,6 +3,8 @@
 import Image from 'next/image';
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { PhotoCredit } from '../_components/PhotoCredit';
+import type { Photo } from '../_lib/photos';
 import type { HazardCard } from '../hazards';
 import { HazardArt } from './HazardArt';
 
@@ -14,7 +16,9 @@ export interface Slide {
   /** A picture from our own simulator (in /public/home)… */
   img?: string;
   imgAlt?: string;
-  /** …or, until we have credited photos, a drawing of the hazard on a coloured card. */
+  /** …or a real, credited photo… */
+  photo?: Photo;
+  /** …or a drawing of the hazard on a coloured card. */
   art?: { id: HazardCard['id']; bg: string };
 }
 
@@ -107,6 +111,13 @@ export function Spotlight({ slides }: { slides: Slide[] }) {
               }}
             >
               <SlideCard slide={s} active={mid} eager={i === 0} />
+              {s.photo && mid && (
+                // Outside the card's link so the credit can link to the photo's page.
+                <PhotoCredit
+                  photo={s.photo}
+                  className="absolute top-3 right-4 z-10 max-w-[calc(100%-2rem)] truncate rounded bg-black/50 px-2 py-0.5 text-[12px] text-white/90"
+                />
+              )}
               {!mid && near && (
                 // A side card: the whole card brings it to the middle instead of following its link.
                 <button
@@ -184,10 +195,11 @@ function SlideCard({ slide: s, active, eager }: { slide: Slide; active: boolean;
       className="group relative flex h-full overflow-hidden rounded-3xl text-white no-underline shadow-[0_18px_40px_rgba(29,27,24,0.18)]"
       style={{ background: s.art?.bg ?? '#0E1F1D' }}
     >
-      {s.img && (
+      {(s.photo || s.img) && (
         <Image
-          src={s.img}
-          alt={s.imgAlt ?? ''}
+          src={s.photo?.src ?? s.img ?? ''}
+          alt={s.photo?.alt ?? s.imgAlt ?? ''}
+          style={{ objectPosition: s.photo?.focus }}
           fill
           priority={eager}
           sizes="(min-width: 768px) 72vw, 86vw"
@@ -210,7 +222,7 @@ function SlideCard({ slide: s, active, eager }: { slide: Slide; active: boolean;
       )}
       <div
         className={`relative mt-auto flex w-full flex-col items-start gap-2 p-5 md:p-8 ${
-          s.img ? 'bg-gradient-to-t from-black/80 via-black/45 to-transparent pt-16' : 'md:max-w-[52%]'
+          s.img || s.photo ? 'bg-gradient-to-t from-black/80 via-black/45 to-transparent pt-16' : 'md:max-w-[52%]'
         }`}
       >
         <span className="rounded-full bg-white/18 px-3 py-1 font-semibold text-[13px] backdrop-blur-sm md:text-sm">
