@@ -2,15 +2,18 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { APP_NAV, isActive, NavIcon } from './nav';
+import { APP_NAV, isActive, MOD_NAV, NavIcon } from './nav';
+import { useMe } from './useMe';
 
 /** Member sections down the left side on wide screens. */
 export function AppSidebar() {
   const pathname = usePathname();
+  const me = useMe();
+  const items = me && (me.role === 'moderator' || me.role === 'admin') ? [...APP_NAV, ...MOD_NAV] : APP_NAV;
   return (
     <nav aria-label="เมนูสมาชิก" className="hidden w-56 flex-none py-8 md:block">
       <ul className="sticky top-24 flex flex-col gap-1">
-        {APP_NAV.map((n) => {
+        {items.map((n) => {
           const on = isActive(pathname, n.href);
           return (
             <li key={n.href}>

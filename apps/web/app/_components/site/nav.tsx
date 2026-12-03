@@ -18,6 +18,7 @@ const I = {
   menu: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
   mine: <path d="M8 4h8l3 3v13H5V4h3ZM9 10h6M9 13h6M9 16h4" />,
   account: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4.5-6 8-6s7 2 8 6" />,
+  review: <path d="M9 4h6v3H9zM9 5.5H6V21h12V5.5h-3M9 14l2 2 4-4" />,
 };
 
 export function NavIcon({ children, className = 'size-5' }: { children: ReactNode; className?: string }) {
@@ -54,6 +55,9 @@ export const APP_NAV: NavItem[] = [
   { href: '/news', label: 'ข่าวสาร', icon: I.news },
   { href: '/account', label: 'บัญชี', icon: I.account },
 ];
+
+/** Only for moderators and admins (shown in the sidebar and on the account page). */
+export const MOD_NAV: NavItem[] = [{ href: '/admin/reports', label: 'ตรวจรายงาน', icon: I.review }];
 
 export const HOME_ICON = I.home;
 

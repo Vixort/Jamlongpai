@@ -11,3 +11,6 @@ next-env.d.ts
 # raw geodata is large; pipeline outputs go to object storage
 data/raw
 data/out
+
+# report photos and other uploads (kept out of git and out of public/)
+storage/

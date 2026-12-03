@@ -4,7 +4,19 @@
  * Change a table here, then `pnpm --filter @jamlongpai/db generate` writes the migration.
  */
 import { sql } from 'drizzle-orm';
-import { date, geometry, index, pgEnum, pgTable, text, timestamp, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
+import {
+  date,
+  geometry,
+  index,
+  integer,
+  pgEnum,
+  pgTable,
+  primaryKey,
+  text,
+  timestamp,
+  uniqueIndex,
+  uuid,
+} from 'drizzle-orm/pg-core';
 
 /** user = anyone who signed up; moderator = our team and volunteers from other agencies who check reports; agency = API access (later). */
 export const userRole = pgEnum('user_role', ['user', 'moderator', 'admin', 'agency']);
@@ -19,6 +31,17 @@ export const hazardType = pgEnum('hazard_type', [
   'accident',
 ]);
 export const newsStatus = pgEnum('news_status', ['draft', 'published', 'hidden']);
+/** What a citizen saw (N1). Labels in Thai live in apps/web/app/_lib/reports/labels.ts. */
+export const reportCategory = pgEnum('report_category', [
+  'flood_repeat',
+  'drain_blocked',
+  'road_damage',
+  'low_wire',
+  'dark_spot',
+  'other',
+]);
+/** pending → verified → forwarded → resolved; or rejected ("ไม่พบปัญหา"). */
+export const reportStatus = pgEnum('report_status', ['pending', 'verified', 'forwarded', 'resolved', 'rejected']);
 
 const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
 const updated = () =>
@@ -135,8 +158,63 @@ export const news = pgTable(
   (t) => [index('news_published_idx').on(t.status, t.publishedAt)],
 );
 
+/**
+ * A risk point reported by a signed-in citizen (N1). Others see it on the map only once a moderator
+ * has verified it, and never with the reporter's name. The photo is kept outside `public/` and shown
+ * only to the reporter and moderators. Deleting the account deletes the reports (and the app deletes
+ * the photo files).
+ */
+export const riskReports = pgTable(
+  'risk_reports',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    category: reportCategory('category').notNull(),
+    detail: text('detail').notNull(),
+    /** Rough water depth in cm, for flood reports only. */
+    depthCm: integer('depth_cm'),
+    /** When the reporter saw it (not when they sent the report). */
+    observedAt: timestamp('observed_at', { withTimezone: true }).notNull(),
+    geom: geometry('geom', { type: 'point', mode: 'xy', srid: 4326 }).notNull(),
+    /** File name in the upload folder (see apps/web/app/_lib/reports/photos.ts); EXIF already removed. */
+    photo: text('photo'),
+    status: reportStatus('status').notNull().default('pending'),
+    /** From the moderator, shown to the reporter. */
+    moderatorNote: text('moderator_note'),
+    reviewedBy: uuid('reviewed_by').references(() => users.id, { onDelete: 'set null' }),
+    reviewedAt: timestamp('reviewed_at', { withTimezone: true }),
+    /** How many other people pressed "เจอเหมือนกัน" (kept in step with report_confirms). */
+    confirmCount: integer('confirm_count').notNull().default(0),
+    createdAt: created(),
+    updatedAt: updated(),
+  },
+  (t) => [
+    index('risk_reports_geom_idx').using('gist', t.geom),
+    index('risk_reports_status_idx').on(t.status, t.createdAt),
+    index('risk_reports_user_idx').on(t.userId, t.createdAt),
+  ],
+);
+
+/** "เจอเหมือนกัน": one per person per report, so the count can't be pumped. */
+export const reportConfirms = pgTable(
+  'report_confirms',
+  {
+    reportId: uuid('report_id')
+      .notNull()
+      .references(() => riskReports.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.reportId, t.userId] })],
+);
+
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Session = typeof sessions.$inferSelect;
 export type HazardEvent = typeof hazardEvents.$inferSelect;
 export type News = typeof news.$inferSelect;
+export type RiskReport = typeof riskReports.$inferSelect;

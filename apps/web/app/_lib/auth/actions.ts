@@ -1,10 +1,11 @@
 'use server';
 
-import { getDb, users } from '@jamlongpai/db';
-import { eq, or, sql } from 'drizzle-orm';
+import { getDb, riskReports, users } from '@jamlongpai/db';
+import { and, eq, isNotNull, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
+import { deletePhoto } from '../reports/photos';
 import { burnTime, hashPassword, needsRehash, verifyPassword } from './password';
 import { blocked, clear, hit, waitText } from './rate-limit';
 import { endOtherSessions, endSession, endSessionById, getCurrentUser, startSession } from './session';
@@ -173,7 +174,13 @@ export async function deleteAccount(_: FormState, form: FormData): Promise<FormS
   if (!row?.hash || !(await verifyPassword(String(form.get('password') ?? ''), row.hash)))
     return { fields: { password: 'รหัสผ่านไม่ถูกต้อง' } };
 
+  // Reports go with the account (foreign key cascade); their photo files are removed here.
+  const photos = await db
+    .select({ photo: riskReports.photo })
+    .from(riskReports)
+    .where(and(eq(riskReports.userId, me.id), isNotNull(riskReports.photo)));
   await db.delete(users).where(eq(users.id, me.id));
+  await Promise.all(photos.map((p) => deletePhoto(p.photo)));
   await endSession();
   redirect('/');
 }

@@ -14,7 +14,8 @@
     "migrate": "tsx src/migrate.ts",
     "seed": "tsx src/seed.ts",
     "studio": "drizzle-kit studio",
-    "seed:demo": "tsx src/seed-demo.ts"
+    "seed:demo": "tsx src/seed-demo.ts",
+    "role": "tsx src/set-role.ts"
   },
   "dependencies": {
     "drizzle-orm": "^0.45.4",

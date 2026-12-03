@@ -28,6 +28,7 @@ pnpm db:seed      # ใส่เหตุการณ์ภัยจริง 4 
 ```
 
 - `pnpm db:seed:demo` สร้างบัญชีทดลอง `demo` (หรือ `demo@jamlongpai.test`) รหัสผ่านอยู่ใน `.env.local` บรรทัด `DEMO_PASSWORD` ถ้ายังไม่มีจะสุ่มให้และเขียนเพิ่มลงไฟล์ รันซ้ำจะรีเซ็ตรหัสของบัญชีให้ตรงกับไฟล์ (ใช้กับฐานข้อมูลในเครื่องเท่านั้น)
+- `pnpm db:role <ชื่อผู้ใช้หรืออีเมล> moderator` ให้สิทธิ์ตรวจรายงานจุดเสี่ยง (บทบาท: user, moderator, admin, agency)
 - `pnpm db:studio` เปิดหน้าดูข้อมูลในเบราว์เซอร์ (Drizzle Studio)
 - `pnpm db:down` ปิดฐานข้อมูล ข้อมูลยังอยู่ใน volume `jamlongpai_jlp-pgdata`
 - ลบข้อมูลทั้งหมดแล้วเริ่มใหม่: `docker compose down -v`
@@ -49,5 +50,7 @@ pnpm db:seed      # ใส่เหตุการณ์ภัยจริง 4 
 | `auth_identities` | ผูกบัญชีกับ Google / ThaiID ในอนาคต                                                                                         |
 | `hazard_events`   | เหตุการณ์ภัยจริงพร้อมแหล่งที่มา รูป (ต้องมีเครดิต) และพิกัด WGS84                                                                     |
 | `news`            | ข่าวสาร: draft / published / hidden                                                                                      |
+| `risk_reports`    | จุดเสี่ยงที่สมาชิกแจ้ง (N1): ประเภท รายละเอียด ความลึก เวลาที่พบ พิกัด WGS84 ชื่อไฟล์รูป สถานะ ข้อความจากผู้ตรวจ จำนวนคนยืนยัน |
+| `report_confirms` | "ฉันก็เจอ" หนึ่งครั้งต่อคนต่อรายงาน                                                                                      |
 
 ร่างตารางเก่าใน `supabase/migrations/0001_init.sql` (areas, risk_layers ฯลฯ) ยังไม่ได้ย้ายมา จะย้ายเมื่อทำหน้าที่ต้องใช้ (P4, P10)

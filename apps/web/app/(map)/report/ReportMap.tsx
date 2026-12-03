@@ -1,0 +1,266 @@
+// Client-only: imported by ReportClient (no 'use client' here, so it can take callback props).
+import 'maplibre-gl/dist/maplibre-gl.css';
+import type { GeoJSONSource, GeolocateControl, Marker, Map as MlMap, PaddingOptions } from 'maplibre-gl';
+import { type RefObject, useEffect, useRef, useState } from 'react';
+import { CATEGORIES, CATEGORY_IDS, type Category } from '../../_lib/reports/labels';
+import type { MapReport } from '../../_lib/reports/queries';
+
+/**
+ * The Bangkok base map for risk reports: OpenFreeMap's free vector tiles (OpenStreetMap data, no key)
+ * drawn by MapLibre. Reports are coloured circles; your own reports still waiting for review are
+ * hollow. Tap empty map to drop a pin (drag it to adjust), tap a circle to open it.
+ */
+const STYLE = 'https://tiles.openfreemap.org/styles/positron';
+const CENTER: [number, number] = [100.5231, 13.7466];
+const MAX_BOUNDS: [[number, number], [number, number]] = [
+  [99.9, 13.2],
+  [101.25, 14.25],
+];
+
+export type Point = { lon: number; lat: number };
+
+export interface FlyTarget extends Point {
+  zoom?: number;
+  /** Changes on every request, so flying to the same place twice still moves the map. */
+  key: number;
+}
+
+/** What the page can ask of the map directly. */
+export interface MapApi {
+  /** The middle of the part of the map the panel doesn't cover. */
+  center(): Point | null;
+  /** Ask the browser for the person's position and fly there. */
+  locate(): void;
+}
+
+const colorExpr = [
+  'match',
+  ['get', 'category'],
+  ...CATEGORY_IDS.flatMap((c) => [c, CATEGORIES[c].color]),
+  '#5F5A52',
+] as unknown as string;
+
+function toGeoJSON(reports: MapReport[]): Parameters<GeoJSONSource['setData']>[0] {
+  return {
+    type: 'FeatureCollection',
+    features: reports.map((r) => ({
+      type: 'Feature',
+      id: r.id,
+      geometry: { type: 'Point', coordinates: [r.lon, r.lat] },
+      properties: { id: r.id, category: r.category, pending: r.status === 'pending' ? 1 : 0 },
+    })),
+  };
+}
+
+export function ReportMap({
+  reports,
+  filter,
+  selectedId,
+  draft,
+  fly,
+  padding,
+  apiRef,
+  onPick,
+  onSelect,
+  onLocate,
+}: {
+  reports: MapReport[];
+  /** Show one kind only; null shows all. */
+  filter: Category | null;
+  selectedId: string | null;
+  draft: Point | null;
+  fly: FlyTarget | null;
+  /** Pixels covered by the panel, so the middle of the map is the middle of what you see. */
+  padding: Partial<PaddingOptions>;
+  apiRef: RefObject<MapApi | null>;
+  onPick: (lon: number, lat: number) => void;
+  onSelect: (id: string) => void;
+  onLocate?: (err: string | null) => void;
+}) {
+  const box = useRef<HTMLElement>(null);
+  const map = useRef<MlMap | null>(null);
+  const marker = useRef<Marker | null>(null);
+  const geo = useRef<GeolocateControl | null>(null);
+  const lib = useRef<typeof import('maplibre-gl') | null>(null);
+  const [ready, setReady] = useState(false);
+  const [failed, setFailed] = useState(false);
+  // The latest callbacks, so the map's own listeners (added once) never call stale ones.
+  const cb = useRef({ onPick, onSelect, onLocate });
+  cb.current = { onPick, onSelect, onLocate };
+
+  useEffect(() => {
+    let cancelled = false;
+    let m: MlMap | null = null;
+    import('maplibre-gl')
+      .then((ml) => {
+        if (cancelled || !box.current) return;
+        lib.current = ml;
+        m = new ml.Map({
+          container: box.current,
+          style: STYLE,
+          center: CENTER,
+          zoom: 12,
+          minZoom: 9,
+          maxBounds: MAX_BOUNDS,
+          attributionControl: { compact: true },
+          dragRotate: false,
+          pitchWithRotate: false,
+        });
+        m.touchZoomRotate.disableRotation();
+        m.addControl(new ml.NavigationControl({ showCompass: false }), 'top-right');
+        const g = new ml.GeolocateControl({
+          positionOptions: { enableHighAccuracy: true },
+          fitBoundsOptions: { maxZoom: 17 },
+        });
+        g.on('geolocate', () => cb.current.onLocate?.(null));
+        g.on('error', () => cb.current.onLocate?.('หาตำแหน่งไม่ได้ ตรวจว่าอนุญาตให้เว็บนี้ใช้ตำแหน่ง'));
+        m.addControl(g, 'top-right');
+        geo.current = g;
+        m.on('error', (e) => {
+          // A missing tile now and then is normal; only a style that never loads is a failure.
+          if (!m?.isStyleLoaded() && /style/i.test(String(e.error?.message))) setFailed(true);
+        });
+        m.on('load', () => {
+          if (!m) return;
+          thaiLabels(m);
+          m.addSource('reports', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
+          m.addLayer({
+            id: 'reports-hit',
+            type: 'circle',
+            source: 'reports',
+            paint: { 'circle-radius': 18, 'circle-opacity': 0 },
+          });
+          m.addLayer({
+            id: 'reports',
+            type: 'circle',
+            source: 'reports',
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5, 15, 9],
+              'circle-color': ['case', ['==', ['get', 'pending'], 1], '#ffffff', colorExpr],
+              'circle-stroke-color': ['case', ['==', ['get', 'pending'], 1], colorExpr, '#ffffff'],
+              'circle-stroke-width': ['case', ['==', ['get', 'pending'], 1], 3, 2],
+            },
+          });
+          m.addLayer({
+            id: 'reports-selected',
+            type: 'circle',
+            source: 'reports',
+            filter: ['==', ['get', 'id'], ''],
+            paint: {
+              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 10, 15, 15],
+              'circle-color': 'rgba(0,0,0,0)',
+              'circle-stroke-color': '#1D1B18',
+              'circle-stroke-width': 3,
+            },
+          });
+          m.on('click', (e) => {
+            const hit = m?.queryRenderedFeatures(e.point, { layers: ['reports-hit'] })[0];
+            const id = hit?.properties?.id;
+            if (typeof id === 'string') cb.current.onSelect(id);
+            else cb.current.onPick(e.lngLat.lng, e.lngLat.lat);
+          });
+          m.on('mouseenter', 'reports-hit', () => {
+            if (m) m.getCanvas().style.cursor = 'pointer';
+          });
+          m.on('mouseleave', 'reports-hit', () => {
+            if (m) m.getCanvas().style.cursor = '';
+          });
+          setReady(true);
+        });
+        map.current = m;
+      })
+      .catch(() => setFailed(true));
+    return () => {
+      cancelled = true;
+      m?.remove();
+      map.current = null;
+      marker.current = null;
+      geo.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    apiRef.current = {
+      center() {
+        const c = map.current?.getCenter();
+        return c ? { lon: c.lng, lat: c.lat } : null;
+      },
+      locate() {
+        if (!geo.current?.trigger()) cb.current.onLocate?.('แผนที่ยังโหลดไม่เสร็จ ลองอีกครั้ง');
+      },
+    };
+    return () => {
+      apiRef.current = null;
+    };
+  }, [apiRef]);
+
+  useEffect(() => {
+    if (!ready) return;
+    (map.current?.getSource('reports') as GeoJSONSource | undefined)?.setData(toGeoJSON(reports));
+  }, [ready, reports]);
+
+  useEffect(() => {
+    if (!ready || !map.current) return;
+    const f = filter ? ['==', ['get', 'category'], filter] : null;
+    for (const id of ['reports', 'reports-hit']) map.current.setFilter(id, f as never);
+  }, [ready, filter]);
+
+  useEffect(() => {
+    if (!ready) return;
+    map.current?.setFilter('reports-selected', ['==', ['get', 'id'], selectedId ?? '']);
+  }, [ready, selectedId]);
+
+  const padKey = JSON.stringify(padding);
+  useEffect(() => {
+    if (!ready) return;
+    map.current?.easeTo({ padding: JSON.parse(padKey), duration: 300 });
+  }, [ready, padKey]);
+
+  useEffect(() => {
+    const m = map.current;
+    const ml = lib.current;
+    if (!ready || !m || !ml) return;
+    if (!draft) {
+      marker.current?.remove();
+      marker.current = null;
+      return;
+    }
+    if (!marker.current) {
+      marker.current = new ml.Marker({ color: '#0F5C55', draggable: true }).setLngLat([draft.lon, draft.lat]).addTo(m);
+      marker.current.on('dragend', () => {
+        const p = marker.current?.getLngLat();
+        if (p) cb.current.onPick(p.lng, p.lat);
+      });
+    } else marker.current.setLngLat([draft.lon, draft.lat]);
+  }, [ready, draft]);
+
+  useEffect(() => {
+    if (!ready || !fly) return;
+    map.current?.flyTo({ center: [fly.lon, fly.lat], zoom: fly.zoom ?? Math.max(map.current.getZoom(), 16) });
+  }, [ready, fly]);
+
+  return (
+    <div className="absolute inset-0">
+      <section ref={box} className="h-full w-full" aria-label="แผนที่กรุงเทพฯ แตะเพื่อปักหมุดจุดที่พบ หรือแตะวงกลมเพื่อดูรายงาน" />
+      {!ready && !failed && (
+        <div className="absolute inset-0 flex items-center justify-center bg-[#EBE7DF] text-ink-2">กำลังโหลดแผนที่…</div>
+      )}
+      {failed && (
+        <div
+          role="alert"
+          className="absolute inset-0 flex items-center justify-center bg-[#EBE7DF] p-6 text-center text-ink-body"
+        >
+          โหลดแผนที่ไม่ได้ ตรวจการเชื่อมต่ออินเทอร์เน็ตแล้วลองโหลดหน้านี้ใหม่
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Prefer Thai names where OpenStreetMap has them. */
+function thaiLabels(m: MlMap) {
+  for (const layer of m.getStyle().layers ?? []) {
+    if (layer.type !== 'symbol' || !m.getLayoutProperty(layer.id, 'text-field')) continue;
+    m.setLayoutProperty(layer.id, 'text-field', ['coalesce', ['get', 'name:th'], ['get', 'name']]);
+  }
+}
