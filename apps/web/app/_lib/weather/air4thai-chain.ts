@@ -1,4 +1,9 @@
-# Let's Encrypt YR1 (from http://yr1.i.lencr.org/) and ISRG Root YR cross-signed by ISRG Root X1 (from http://yr.i.lencr.org/).
+/**
+ * Let's Encrypt YR1 and ISRG Root YR (cross-signed by ISRG Root X1): the intermediates Air4Thai's
+ * server fails to send. Public certificates, kept in code rather than a file so a serverless host
+ * (Netlify) bundles them without extra config.
+ */
+export const AIR4THAI_CHAIN = `# Let's Encrypt YR1 (from http://yr1.i.lencr.org/) and ISRG Root YR cross-signed by ISRG Root X1 (from http://yr.i.lencr.org/).
 # Air4Thai's server sends the wrong intermediate; these complete its chain up to ISRG Root X1. Public certificates.
 -----BEGIN CERTIFICATE-----
 MIIE2zCCAsOgAwIBAgIRAKICU/FfJpHAXcHOE7m8yk4wDQYJKoZIhvcNAQELBQAw
@@ -62,3 +67,4 @@ RGMuHGnzS3hFIrRTfKxrzUZ9RzQWzEG3K6fJ3r2nqSltkeytis9DIBoFY9VmVyjL
 M71DMi+y1+TRSJVClEMwvA4yL++7q9XZx5r5wBRWB4kQTKH5qyoZnDw7iiuh1lID
 yDFx8r7i9vIJU5HS3moZLkYWAOilMaV9N56A9Bgb6dNcHkvg3NoaYA==
 -----END CERTIFICATE-----
+`;

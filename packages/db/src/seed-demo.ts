@@ -30,7 +30,7 @@ if (!password) {
   );
 }
 
-const client = postgres(url, { max: 1 });
+const client = postgres(url, { max: 1, prepare: false });
 const db = drizzle(client);
 try {
   const passwordHash = await hashPassword(password);

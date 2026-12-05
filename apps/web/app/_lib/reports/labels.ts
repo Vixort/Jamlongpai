@@ -47,7 +47,8 @@ export const REPORTS_PER_DAY = 10;
 /** A new report this close to an open one of the same kind is probably the same thing (metres). */
 export const DUPLICATE_RADIUS_M = 40;
 /** The photo as the browser sends it, after shrinking it on the phone. */
-export const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
+// 4 MB: a hosted function (Netlify) refuses request bodies over 6 MB, and a form adds a little on top.
+export const PHOTO_MAX_BYTES = 4 * 1024 * 1024;
 
 export const isModerator = (role: string) => role === 'moderator' || role === 'admin';
 

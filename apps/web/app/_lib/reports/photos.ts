@@ -1,23 +1,21 @@
 import 'server-only';
 import { randomUUID } from 'node:crypto';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import sharp from 'sharp';
+import { getFile, putFile, removeFile } from '../file-store';
 import { PHOTO_MAX_BYTES } from './labels';
 
 /**
  * Report photos live outside `public/`, so only the photo route (reporter and moderators) can serve
- * them. Every photo is decoded and re-encoded here, which drops EXIF (GPS position, camera, time)
+ * them (see ../file-store for where they are kept). Every photo is decoded and re-encoded here, which drops EXIF (GPS position, camera, time)
  * whatever the browser sent; the browser also shrinks it first so phones upload less.
  */
-const DIR = process.env.REPORT_PHOTO_DIR ?? join(process.cwd(), 'storage', 'report-photos');
 const NAME = /^[0-9a-f-]{36}\.webp$/;
 
 export class PhotoError extends Error {}
 
 /** Checks an uploaded picture and re-encodes it as WebP without any of the original's metadata. */
 export async function cleanPhoto(file: File, maxSide = 1600): Promise<Buffer> {
-  if (file.size > PHOTO_MAX_BYTES) throw new PhotoError('รูปใหญ่เกิน 5 MB');
+  if (file.size > PHOTO_MAX_BYTES) throw new PhotoError('รูปใหญ่เกิน 4 MB');
   const input = Buffer.from(await file.arrayBuffer());
   try {
     const img = sharp(input, { limitInputPixels: 40_000_000, failOn: 'error' });
@@ -51,21 +49,16 @@ async function lookHash(image: Buffer): Promise<string> {
 export async function savePhoto(file: File): Promise<{ name: string; hash: string }> {
   const out = await cleanPhoto(file);
   const name = `${randomUUID()}.webp`;
-  await mkdir(DIR, { recursive: true });
-  await writeFile(join(DIR, name), out, { mode: 0o600 });
+  await putFile('report-photos', name, out);
   return { name, hash: await lookHash(out) };
 }
 
 export async function readPhoto(name: string): Promise<Buffer | null> {
   if (!NAME.test(name)) return null;
-  try {
-    return await readFile(join(DIR, name));
-  } catch {
-    return null;
-  }
+  return getFile('report-photos', name);
 }
 
 export async function deletePhoto(name: string | null | undefined) {
   if (!name || !NAME.test(name)) return;
-  await rm(join(DIR, name), { force: true });
+  await removeFile('report-photos', name);
 }

@@ -14,7 +14,8 @@ const g = globalThis as unknown as { __jlpDb?: Db };
 /** The app's database, connected on first use (server code only). */
 export function getDb(): Db {
   if (!g.__jlpDb) {
-    const client = postgres(databaseUrl(), { max: 10 });
+    // prepare: false because Supabase's transaction pooler (port 6543) can't keep prepared statements.
+    const client = postgres(databaseUrl(), { max: 10, prepare: false });
     g.__jlpDb = drizzle(client, { schema });
   }
   return g.__jlpDb;

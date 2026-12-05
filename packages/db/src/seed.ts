@@ -217,7 +217,7 @@ const AGENCIES: (typeof agencies.$inferInsert)[] = [
   { name: 'ศูนย์รับเรื่องราวร้องทุกข์ กทม.', contact: 'โทร 1555', categories: ['other'] },
 ];
 
-const client = postgres(databaseUrl(), { max: 1 });
+const client = postgres(databaseUrl(), { max: 1, prepare: false });
 const db = drizzle(client);
 try {
   // The four events of the first version, which the list in events.ts replaces.

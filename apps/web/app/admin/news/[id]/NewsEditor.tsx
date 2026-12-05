@@ -219,7 +219,7 @@ export function NewsEditor({
     setBusy(true);
     const fd = new FormData();
     fd.set('file', file);
-    const r = await uploadCover(fd).catch(() => ({ url: undefined, error: 'ส่งรูปไม่ได้ ลองรูปที่เล็กกว่า 5 MB' }));
+    const r = await uploadCover(fd).catch(() => ({ url: undefined, error: 'ส่งรูปไม่ได้ ลองรูปที่เล็กกว่า 4 MB' }));
     setBusy(false);
     if (r.url) set({ coverUrl: r.url, coverCredit: '' });
     else setMsg({ error: r.error });

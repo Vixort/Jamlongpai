@@ -1,0 +1,8 @@
+# Netlify site for apps/web. In the Netlify UI: Package directory = apps/web, Base directory unset.
+# Install and build run from the repo root; paths here are relative to the repo root.
+[build]
+  command = "pnpm turbo run build --filter=@jamlongpai/web"
+  publish = "apps/web/.next"
+
+[build.environment]
+  NODE_VERSION = "22"

@@ -1,4 +1,5 @@
 import 'server-only';
+import { AIR4THAI_CHAIN } from './air4thai-chain';
 import { cached, type Feed, get } from './cache';
 
 /** Bangkok, Sanam Luang: the point we ask grid forecasts for. */
@@ -385,22 +386,14 @@ interface A4tStation {
 
 /**
  * Air4Thai's server sends the wrong intermediate certificate, so a plain fetch fails. We add the right ones
- * (Let's Encrypt YR1 and ISRG Root YR, cross-signed by ISRG Root X1) from `certs/air4thai-chain.pem` on top of
+ * (Let's Encrypt YR1 and ISRG Root YR, cross-signed by ISRG Root X1) from ./air4thai-chain on top of
  * Node's usual roots. The certificate is still checked in full: never turn checking off to get round this.
  */
 let air4thaiCa: string[] | null = null;
 
 async function air4thaiJson(url: string): Promise<unknown> {
-  const [{ readFile }, https, tls, path] = await Promise.all([
-    import('node:fs/promises'),
-    import('node:https'),
-    import('node:tls'),
-    import('node:path'),
-  ]);
-  air4thaiCa ??= [
-    ...tls.rootCertificates,
-    await readFile(path.join(process.cwd(), 'certs', 'air4thai-chain.pem'), 'utf8'),
-  ];
+  const [https, tls] = await Promise.all([import('node:https'), import('node:tls')]);
+  air4thaiCa ??= [...tls.rootCertificates, AIR4THAI_CHAIN];
   const ca = air4thaiCa;
   return new Promise((resolve, reject) => {
     const req = https.get(url, { ca, timeout: 12_000, headers: { accept: 'application/json' } }, (res) => {

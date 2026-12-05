@@ -14,7 +14,7 @@ if (!who || !ROLES.includes(role as (typeof ROLES)[number])) {
   console.error(`usage: pnpm db:role <username or email> <${ROLES.join('|')}>`);
   process.exit(1);
 }
-const client = postgres(databaseUrl(), { max: 1 });
+const client = postgres(databaseUrl(), { max: 1, prepare: false });
 try {
   const name = who.toLowerCase();
   const rows = await drizzle(client)
