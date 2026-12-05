@@ -21,6 +21,9 @@ const I = {
   mine: <path d="M8 4h8l3 3v13H5V4h3ZM9 10h6M9 13h6M9 16h4" />,
   account: <path d="M12 12a4 4 0 1 0 0-8 4 4 0 0 0 0 8ZM4 21c1-4 4.5-6 8-6s7 2 8 6" />,
   review: <path d="M9 4h6v3H9zM9 5.5H6V21h12V5.5h-3M9 14l2 2 4-4" />,
+  weather: (
+    <path d="M7 17a4 4 0 0 1-.6-7.95A5.5 5.5 0 0 1 17 8.5h.5a4.25 4.25 0 0 1 0 8.5H7ZM9 20l-1 2M13 20l-1 2M17 20l-1 2" />
+  ),
 };
 
 export function NavIcon({ children, className = 'size-5' }: { children: ReactNode; className?: string }) {
@@ -43,6 +46,7 @@ export function NavIcon({ children, className = 'size-5' }: { children: ReactNod
 /** The main sections, in the header and the menu drawer. */
 export const SITE_NAV: NavItem[] = [
   { href: '/simulate/dindaeng-ratchathewi', label: 'จำลองภัย', icon: I.sim },
+  { href: '/weather', label: 'อากาศวันนี้', icon: I.weather },
   { href: '/news', label: 'ข่าวสาร', icon: I.news },
   { href: '/history', label: 'ประวัติภัย', icon: I.history },
   { href: '/learn', label: 'เรียนรู้', icon: I.learn },
