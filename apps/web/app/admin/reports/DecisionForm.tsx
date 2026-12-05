@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { startTransition, useActionState, useId, useState } from 'react';
 import { FormError } from '../../_components/site/Field';
 import { type DecideState, decideReport } from '../../_lib/admin/actions';
@@ -16,6 +17,7 @@ const quiet = `${btn} border border-line bg-white text-ink hover:bg-paper text-[
 export function DecisionForm({
   id,
   status,
+  mergedInto,
   back,
   note,
   internal,
@@ -26,6 +28,7 @@ export function DecisionForm({
 }: {
   id: string;
   status: Status;
+  mergedInto: string | null;
   back: string;
   note: string;
   internal: string;
@@ -114,7 +117,7 @@ export function DecisionForm({
             <path d="M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18ZM12 8h.01M11 12h1v5h1" />
           </svg>
           <span>
-            ผู้แจ้งเป็นบัญชีใหม่ ต้องมีผู้ตรวจ 2 คนยืนยัน ·{' '}
+            ผู้แจ้งเป็นบัญชีใหม่หรือแจ้งถี่ผิดปกติ ต้องมีผู้ตรวจ 2 คนยืนยัน ·{' '}
             {verifiedBy.length ? `ยืนยันแล้ว 1/2 โดย @${verifiedBy[0]}` : 'ยังไม่มีใครยืนยัน'}
           </span>
         </p>
@@ -185,15 +188,12 @@ export function DecisionForm({
         )}
         {status === 'verified' && (
           <>
-            <button
-              type="submit"
-              name="decision"
-              value="forwarded"
-              disabled={pending}
-              className={`${btn} bg-primary text-white hover:bg-primary-strong`}
+            <Link
+              href={`/admin/forward?ids=${id}`}
+              className={`${btn} bg-primary text-white no-underline hover:bg-primary-strong`}
             >
-              ส่งต่อหน่วยงานแล้ว
-            </button>
+              ส่งต่อหน่วยงาน
+            </Link>
             <div className="grid grid-cols-2 gap-2">
               <button type="submit" name="decision" value="resolved" disabled={pending} className={quiet}>
                 แก้ไขแล้ว
@@ -215,7 +215,12 @@ export function DecisionForm({
             หน่วยงานแก้ไขแล้ว
           </button>
         )}
-        {(status === 'resolved' || status === 'rejected' || status === 'spam') && (
+        {status === 'merged' && mergedInto && (
+          <Link href={`/admin/reports?id=${mergedInto}`} className={`${quiet} no-underline`}>
+            เปิดรายงานหลัก
+          </Link>
+        )}
+        {(status === 'resolved' || status === 'rejected' || status === 'spam' || status === 'merged') && (
           <button type="submit" name="decision" value="pending" disabled={pending} className={quiet}>
             เปิดตรวจใหม่{status === 'spam' ? ' (คืนคำเตือนให้ผู้แจ้ง)' : ''}
           </button>

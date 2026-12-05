@@ -2,6 +2,7 @@ import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { Reveal } from '../_components/motion/Reveal';
 import { NewsCard } from '../_components/news/NewsBlocks';
 import { PhotoCredit } from '../_components/PhotoCredit';
 import { NAV_ICONS, NavIcon } from '../_components/site/nav';
@@ -11,11 +12,16 @@ import { hazardStyle } from '../_home/HazardArt';
 import { Rail } from '../_home/Rail';
 import { requireUser } from '../_lib/auth/session';
 import { listFeaturedEvents, listNews } from '../_lib/content';
+import { SCENES } from '../_lib/games';
 import { eventPhoto, hazardPhoto, type Photo, photos, placePhoto } from '../_lib/photos';
 import { CATEGORIES, STATUSES, type Status } from '../_lib/reports/labels';
 import { listMyReports } from '../_lib/reports/queries';
+import { CLAIMS } from '../(play)/learn/play/[game]/questions';
+import type { Claim } from '../(play)/learn/play/[game]/RumorGame';
 import { lessons } from '../(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from '../hazards';
+import { DailyClaim } from './DailyClaim';
+import { GamePicks } from './GamePicks';
 import { PhotoCard } from './PhotoCard';
 
 export const metadata: Metadata = { title: 'เมนูหลัก · จำลองภัย' };
@@ -45,6 +51,17 @@ const historyPic: Partial<Record<string, Photo>> = {
   quake: photos.quakeUsar,
   pm25: photos.smokeHills,
 };
+
+/** How four of the 3D drills begin, in the words of their own intros. */
+const situations: { drill: string; text: string; photo: Photo }[] = [
+  { drill: 'home-dindaeng', text: 'น้ำกำลังเข้าซอย คุณอยู่บ้านกับยายวัย 78 ที่เดินไม่คล่อง', photo: photos.placeDindaeng },
+  { drill: 'office-siam-quake', text: 'คุณอยู่ชั้น 20 แล้วน้ำในแก้วก็เริ่มกระเพื่อม', photo: photos.quakeEvacuate },
+  { drill: 'home-khlongtoei-fire', text: 'ตีสอง คุณได้กลิ่นควัน ลูกวัย 6 ขวบยังหลับอยู่', photo: photos.placeKhlongtoei },
+  { drill: 'tourist-patong-tsunami', text: 'คุณนั่งอยู่ริมหาด มีข่าวแผ่นดินไหวใหญ่กลางทะเล', photo: photos.tsunamiAonang },
+];
+
+/** Lessons people can read now; the rest are listed on `/learn`. */
+const written = lessons.filter((l) => l.href);
 
 const steps = [
   {
@@ -82,6 +99,9 @@ const phones = [
   ['1669', 'การแพทย์ฉุกเฉิน'],
   ['1555', 'กรุงเทพมหานคร'],
 ];
+
+/** Counts days in Thailand, so the picks change at midnight there. */
+const dayNumber = () => Math.floor((Date.now() + 7 * 3_600_000) / 86_400_000);
 
 const today = () =>
   new Date().toLocaleDateString('th-TH', {
@@ -175,12 +195,13 @@ async function MyReports({ userId }: { userId: string }) {
 
 /**
  * The member home (after signing in): a greeting with the state of their reports, shortcuts, stories,
- * news, places, hazards, real events and lessons. Each band has its own background, so the page has
+ * games, news, a rumour to judge, places, hazards, real events and drills. Each band has its own background, so the page has
  * rhythm instead of one long cream sheet. Visitors who aren't signed in get the landing page at `/`.
  */
 export default async function MenuPage() {
   const me = await requireUser('/menu');
   const [news, events] = await Promise.all([listNews(3), listFeaturedEvents()]);
+  const day = dayNumber();
   return (
     <>
       <SiteHeader />
@@ -255,8 +276,10 @@ export default async function MenuPage() {
             <Shortcut href="/history" label="ประวัติภัย" color="#6B5434">
               <NavIcon className="size-7">{NAV_ICONS.history}</NavIcon>
             </Shortcut>
-            <Shortcut href="/learn" label="บทเรียน" color="#2F7D4A">
-              <NavIcon className="size-7">{NAV_ICONS.learn}</NavIcon>
+            <Shortcut href="/learn" label="เล่นเกม" color="#2F7D4A">
+              <NavIcon className="size-7">
+                <path d="M7 7h10a5 5 0 0 1 5 5v2.500a3 3 0 0 1-5.400 1.800L15.500 15h-7l-1.100 1.300A3 3 0 0 1 2 14.500V12a5 5 0 0 1 5-5ZM8 9.500v3M6.500 11h3M15 11h.01M17.500 11h.01" />
+              </NavIcon>
             </Shortcut>
           </ul>
         </nav>
@@ -295,6 +318,8 @@ export default async function MenuPage() {
           </div>
         </section>
 
+        <GamePicks day={day} />
+
         {news.length > 0 && (
           <section
             id="news"
@@ -312,21 +337,21 @@ export default async function MenuPage() {
                 ข่าวทั้งหมด ›
               </Link>
             </div>
-            <ul className={`${row} sm:grid-cols-2 lg:grid-cols-3 lg:gap-6`}>
+            <Reveal as="ul" className={`${row} sm:grid-cols-2 lg:grid-cols-3 lg:gap-6`}>
               {news.map((n) => (
                 <li key={n.slug}>
                   <NewsCard n={n} />
                 </li>
               ))}
-            </ul>
+            </Reveal>
           </section>
         )}
 
-        <section
-          id="places"
-          aria-labelledby="places-h"
-          className="mt-14 scroll-mt-28 border-line border-y bg-surface md:mt-16"
-        >
+        <div className="mt-14 md:mt-16">
+          <DailyClaim claim={CLAIMS[day % CLAIMS.length] as Claim} count={CLAIMS.length} />
+        </div>
+
+        <section id="places" aria-labelledby="places-h" className="scroll-mt-28 border-line border-b bg-surface">
           <div className={`${wrap} flex flex-col gap-5 py-12 md:py-14`}>
             <div className="flex flex-col gap-1">
               <h2 id="places-h" className={h2}>
@@ -336,7 +361,7 @@ export default async function MenuPage() {
                 {featuredPlaces.length} พื้นที่จริง สร้างจากแผนที่ OpenStreetMap และข้อมูลอาคารของ GISTDA
               </p>
             </div>
-            <ul className={`${row} sm:grid-cols-2 lg:grid-cols-3 lg:gap-5`}>
+            <Reveal as="ul" className={`${row} sm:grid-cols-2 lg:grid-cols-3 lg:gap-5`}>
               {featuredPlaces.map((p) => (
                 <li key={p.slug}>
                   <PhotoCard
@@ -355,7 +380,7 @@ export default async function MenuPage() {
                   </PhotoCard>
                 </li>
               ))}
-            </ul>
+            </Reveal>
           </div>
         </section>
 
@@ -367,7 +392,7 @@ export default async function MenuPage() {
               </h2>
               <p className="text-[#B8AE9D] text-[16px]">แต่ละภัยเลือกพื้นที่ที่เกิดขึ้นได้จริง</p>
             </div>
-            <ul className={`${row} sm:grid-cols-2 lg:grid-cols-3 lg:gap-5`}>
+            <Reveal as="ul" className={`${row} sm:grid-cols-2 lg:grid-cols-3 lg:gap-5`}>
               {hazardCards.map((h, i) => (
                 <li key={h.id} id={`hz-${h.id}`} className="scroll-mt-32">
                   <PhotoCard
@@ -382,7 +407,7 @@ export default async function MenuPage() {
                   </PhotoCard>
                 </li>
               ))}
-            </ul>
+            </Reveal>
           </div>
         </section>
 
@@ -400,7 +425,7 @@ export default async function MenuPage() {
                 ดูประวัติภัยทั้งหมด
               </Link>
             </div>
-            <ol className={`${row} min-w-0 xl:grid-cols-2`}>
+            <Reveal as="ol" className={`${row} min-w-0 xl:grid-cols-2`}>
               {events.map((e) => {
                 const photo = historyPic[e.hazard];
                 return (
@@ -446,29 +471,58 @@ export default async function MenuPage() {
                   </li>
                 );
               })}
-            </ol>
+            </Reveal>
           </div>
         </section>
 
         <div className="border-line border-t bg-surface">
           <div className="mx-auto w-full max-w-[1920px] py-12 md:px-8 md:py-14 xl:px-12">
-            <Rail id="learn" title="บทเรียนสั้น" sub="อ่านจบใน 5 นาที ก่อนลองจำลอง" more={{ href: '/learn' }} cols={4}>
-              {lessons.map((l) => (
-                <li key={l.title}>
-                  <PhotoCard
-                    href={l.href ?? '/learn'}
-                    title={l.title}
-                    photo={l.photo}
-                    sizes="(min-width: 1024px) 25vw, (min-width: 640px) 46vw, 78vw"
-                    className="min-h-[280px]"
-                  >
-                    <p className="text-[#E4DCCD] text-[14px]">
-                      {l.mins} · {l.href ? 'อ่านได้แล้ว' : 'เร็วๆ นี้'}
-                    </p>
-                  </PhotoCard>
-                </li>
-              ))}
+            <Rail
+              id="learn"
+              title="ถ้าเป็นคุณ จะทำอย่างไร"
+              sub="ซ้อมตัดสินใจทีละขั้นในเมืองจำลอง 3 มิติ"
+              more={{ href: '/learn#scenes' }}
+              cols={4}
+            >
+              {situations.map((s) => {
+                const scene = SCENES.find((x) => x.id === s.drill);
+                return (
+                  scene && (
+                    <li key={s.drill}>
+                      <PhotoCard
+                        href={scene.href}
+                        title={s.text}
+                        photo={s.photo}
+                        sizes="(min-width: 1024px) 25vw, (min-width: 640px) 46vw, 78vw"
+                        cta="เริ่มซ้อม"
+                        className="min-h-[380px] md:min-h-[440px]"
+                      />
+                    </li>
+                  )
+                );
+              })}
             </Rail>
+            {written.map((l) => (
+              <div key={l.title} className="mt-8 flex items-center gap-4 px-4 md:gap-6 md:px-0">
+                <div className="relative aspect-[3/2] w-[120px] flex-none overflow-hidden rounded-[10px] md:w-[210px]">
+                  <Image
+                    src={l.photo.src}
+                    alt={l.photo.alt}
+                    fill
+                    sizes="210px"
+                    className="object-cover"
+                    style={{ objectPosition: l.photo.focus }}
+                  />
+                </div>
+                <div className="flex flex-col items-start">
+                  <h3 className="text-pretty font-semibold text-[18px] leading-[1.4] md:text-[22px]">{l.title}</h3>
+                  <Link href={l.href ?? '/learn'} className="flex min-h-11 items-center font-semibold text-primary">
+                    อ่านบทเรียน {l.mins}
+                  </Link>
+                  <PhotoCredit photo={l.photo} className="text-[11px] text-ink-2" />
+                </div>
+              </div>
+            ))}
           </div>
         </div>
 
@@ -485,7 +539,7 @@ export default async function MenuPage() {
                 เริ่มจำลองเลย
               </Link>
             </div>
-            <ol className={`${row} sm:grid-cols-3 md:gap-7`}>
+            <Reveal as="ol" className={`${row} sm:grid-cols-3 md:gap-7`}>
               {steps.map((s, i) => (
                 <li key={s.title} className="flex flex-col gap-2">
                   <div className="relative mb-2 aspect-[16/9] overflow-hidden rounded-2xl">
@@ -503,7 +557,7 @@ export default async function MenuPage() {
                   <p className="text-[#D4E6E0] text-[16px] leading-relaxed">{s.body}</p>
                 </li>
               ))}
-            </ol>
+            </Reveal>
           </div>
         </section>
 
@@ -538,7 +592,7 @@ export default async function MenuPage() {
                 เว็บนี้ใช้ฝึกและเตรียมตัว ไม่ใช่ช่องทางขอความช่วยเหลือ ทำตามประกาศของ ปภ. และหน่วยงานในพื้นที่
               </p>
             </div>
-            <ul className="grid gap-3 sm:grid-cols-3">
+            <Reveal as="ul" className="grid gap-3 sm:grid-cols-3">
               {phones.map(([no, who]) => (
                 <li key={no}>
                   <a
@@ -550,7 +604,7 @@ export default async function MenuPage() {
                   </a>
                 </li>
               ))}
-            </ul>
+            </Reveal>
           </div>
           <PhotoCredit
             photo={photos.floodShelter}

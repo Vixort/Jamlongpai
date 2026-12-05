@@ -6,6 +6,7 @@ import { revalidatePath } from 'next/cache';
 import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { deletePhoto } from '../reports/photos';
+import { releaseMerged } from '../reports/queries';
 import { burnTime, hashPassword, needsRehash, verifyPassword } from './password';
 import { blocked, clear, hit, waitText } from './rate-limit';
 import { endOtherSessions, endSession, endSessionById, getCurrentUser, startSession } from './session';
@@ -203,7 +204,10 @@ export async function deleteAccount(_: FormState, form: FormData): Promise<FormS
     .select({ photo: riskReports.photo })
     .from(riskReports)
     .where(and(eq(riskReports.userId, me.id), isNotNull(riskReports.photo)));
-  await db.delete(users).where(eq(users.id, me.id));
+  await db.transaction(async (tx) => {
+    await releaseMerged(tx, eq(riskReports.userId, me.id));
+    await tx.delete(users).where(eq(users.id, me.id));
+  });
   await Promise.all(photos.map((p) => deletePhoto(p.photo)));
   await endSession();
   redirect('/');

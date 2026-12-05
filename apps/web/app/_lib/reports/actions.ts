@@ -7,6 +7,8 @@ import { redirect } from 'next/navigation';
 import { hit, waitText } from '../auth/rate-limit';
 import { getCurrentUser } from '../auth/session';
 import {
+  BURST_MINUTES,
+  BURST_REPORTS,
   CATEGORY_IDS,
   type Category,
   DEPTH_MAX_CM,
@@ -22,7 +24,7 @@ import {
   thaiDateTime,
 } from './labels';
 import { deletePhoto, PhotoError, savePhoto } from './photos';
-import { UUID } from './queries';
+import { releaseMerged, UUID } from './queries';
 import { cleanText } from './text';
 
 export interface ReportFormState {
@@ -102,8 +104,9 @@ export async function createReport(_: ReportFormState, form: FormData): Promise<
   if (until) return { error: suspendedText(until), values };
 
   const db = getDb();
-  const [{ n } = { n: 0 }] = await db
-    .select({ n: count() })
+  const burstStart = new Date(Date.now() - BURST_MINUTES * 60 * 1000);
+  const [{ n, burst } = { n: 0, burst: 0 }] = await db
+    .select({ n: count(), burst: sql<number>`count(*) filter (where ${gt(riskReports.createdAt, burstStart)})::int` })
     .from(riskReports)
     .where(and(eq(riskReports.userId, me.id), gt(riskReports.createdAt, new Date(Date.now() - DAY))));
   if (n >= REPORTS_PER_DAY) return { error: `วันนี้คุณแจ้งครบ ${REPORTS_PER_DAY} จุดแล้ว แจ้งเพิ่มได้อีกครั้งพรุ่งนี้`, values };
@@ -137,10 +140,11 @@ export async function createReport(_: ReportFormState, form: FormData): Promise<
   }
 
   let photo: string | null = null;
+  let photoHash: string | null = null;
   const file = photoFile(form);
   if (file) {
     try {
-      photo = await savePhoto(file);
+      ({ name: photo, hash: photoHash } = await savePhoto(file));
     } catch (err) {
       if (err instanceof PhotoError) return { fields: { photo: err.message }, values };
       throw err;
@@ -157,8 +161,10 @@ export async function createReport(_: ReportFormState, form: FormData): Promise<
       observedAt,
       geom: { x: lon, y: lat },
       photo,
-      // A brand-new account needs two moderators to agree before its report goes on the map.
-      needsTwoReviews: Date.now() - me.createdAt.getTime() < NEW_ACCOUNT_DAYS * DAY,
+      photoHash,
+      // A brand-new account, or one sending unusually many, needs two moderators to agree before its
+      // report goes on the map.
+      needsTwoReviews: Date.now() - me.createdAt.getTime() < NEW_ACCOUNT_DAYS * DAY || burst + 1 >= BURST_REPORTS,
     })
     .returning({ id: riskReports.id });
   refresh();
@@ -176,7 +182,7 @@ export async function updateReport(_: ReportFormState, form: FormData): Promise<
   if (!UUID.test(id)) return { error: 'ไม่พบรายงานนี้' };
   const db = getDb();
   const [cur] = await db
-    .select({ status: riskReports.status, photo: riskReports.photo })
+    .select({ status: riskReports.status, photo: riskReports.photo, photoHash: riskReports.photoHash })
     .from(riskReports)
     .where(and(eq(riskReports.id, id), eq(riskReports.userId, me.id)));
   if (!cur) return { error: 'ไม่พบรายงานนี้' };
@@ -186,20 +192,24 @@ export async function updateReport(_: ReportFormState, form: FormData): Promise<
   if (Object.keys(fields).length) return { fields, values };
 
   let photo = cur.photo;
+  let photoHash = cur.photoHash;
   const file = photoFile(form);
   const removePhoto = form.get('removePhoto') === 'on';
   if (file) {
     try {
-      photo = await savePhoto(file);
+      ({ name: photo, hash: photoHash } = await savePhoto(file));
     } catch (err) {
       if (err instanceof PhotoError) return { fields: { photo: err.message }, values };
       throw err;
     }
-  } else if (removePhoto) photo = null;
+  } else if (removePhoto) {
+    photo = null;
+    photoHash = null;
+  }
 
   await db
     .update(riskReports)
-    .set({ category, detail, depthCm, observedAt, photo, status: 'pending' })
+    .set({ category, detail, depthCm, observedAt, photo, photoHash, status: 'pending' })
     .where(and(eq(riskReports.id, id), eq(riskReports.userId, me.id), inArray(riskReports.status, EDITABLE_STATUSES)));
   if (photo !== cur.photo) await deletePhoto(cur.photo);
   refresh();
@@ -212,10 +222,12 @@ export async function deleteReport(form: FormData) {
   if (!me) redirect('/login?next=/reports/mine');
   const id = String(form.get('id') ?? '');
   if (!UUID.test(id)) redirect('/reports/mine');
-  const [gone] = await getDb()
-    .delete(riskReports)
-    .where(and(eq(riskReports.id, id), eq(riskReports.userId, me.id)))
-    .returning({ photo: riskReports.photo });
+  const gone = await getDb().transaction(async (tx) => {
+    const mine = and(eq(riskReports.id, id), eq(riskReports.userId, me.id));
+    await releaseMerged(tx, mine);
+    const [row] = await tx.delete(riskReports).where(mine).returning({ photo: riskReports.photo });
+    return row;
+  });
   await deletePhoto(gone?.photo);
   refresh();
   redirect('/reports/mine?deleted=1');

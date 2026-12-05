@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
+import { Reveal } from '../../../_components/motion/Reveal';
 import { PhotoCredit } from '../../../_components/PhotoCredit';
 import { photos } from '../../../_lib/photos';
 import { Pm25Check } from './Pm25Check';
@@ -178,7 +179,7 @@ export default function Pm25Lesson() {
             ประเทศไทยใช้ค่าเฉลี่ย 24 ชั่วโมงเป็นไมโครกรัมต่อลูกบาศก์เมตร (µg/m³) แบ่งเป็น 5 สี ตามเกณฑ์ของกรมควบคุมมลพิษที่ปรับใหม่ตั้งแต่ 1
             มิถุนายน 2566
           </p>
-          <ol className="flex flex-col overflow-hidden rounded-2xl border border-line">
+          <Reveal as="ol" className="flex flex-col overflow-hidden rounded-2xl border border-line">
             {BANDS.map((b) => (
               <li key={b.name} className="grid grid-cols-[120px_1fr] items-stretch bg-surface md:grid-cols-[150px_1fr]">
                 <span
@@ -193,7 +194,7 @@ export default function Pm25Lesson() {
                 </span>
               </li>
             ))}
-          </ol>
+          </Reveal>
           <p className="text-[15px] text-ink-2 leading-[1.7]">
             ดูค่าฝุ่นตอนนี้ได้จากแอปและเว็บ{' '}
             <a href="https://air4thai.pcd.go.th" target="_blank" rel="noopener noreferrer">
@@ -218,7 +219,7 @@ export default function Pm25Lesson() {
               <PhotoCredit photo={smoke} className="text-[12px] text-white/80" />
             </figcaption>
           </figure>
-          <ul className="flex flex-col gap-3 text-[17px] text-ink-body leading-[1.8]">
+          <Reveal as="ul" className="flex flex-col gap-3 text-[17px] text-ink-body leading-[1.8]">
             <li>
               <span className="font-semibold text-ink">ไอเสียรถ</span> โดยเฉพาะเครื่องยนต์ดีเซล เป็นแหล่งใหญ่ในกรุงเทพฯ
               ริมถนนที่รถติดจึงมักมีค่าฝุ่นสูงกว่าในซอย
@@ -231,7 +232,7 @@ export default function Pm25Lesson() {
               <span className="font-semibold text-ink">อากาศนิ่ง</span> ช่วงธันวาคมถึงกุมภาพันธ์ ลมอ่อนและมีชั้นอากาศอุ่นกดทับ
               ฝุ่นที่ปล่อยออกมาทุกวันจึงสะสมแทนที่จะถูกพัดไป
             </li>
-          </ul>
+          </Reveal>
         </Section>
 
         <Section id="lid" title="ฝาชีที่มองไม่เห็น">

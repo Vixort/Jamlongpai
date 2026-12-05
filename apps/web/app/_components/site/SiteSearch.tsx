@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation';
 import { useId, useMemo, useRef, useState } from 'react';
 import { look } from '../../_home/content';
+import { ARCADE, arcadeHref, GAMES, gameHref } from '../../_lib/games';
 import { lessons } from '../../(site)/learn/lessons';
 import { featuredPlaces, hazards, placeHref, statusLabel } from '../../hazards';
 import { NavIcon } from './nav';
@@ -24,7 +25,10 @@ const INDEX: Hit[] = [
     href: p.status === 'ready' ? placeHref(p) : '/#places',
   })),
   ...hazards.map((h) => ({ label: h.name, sub: `ภัย · ${statusLabel[h.status]}`, href: `/#hz-${h.id}` })),
+  ...ARCADE.map((g) => ({ label: g.title, sub: `เกม · ${g.sub}`, href: arcadeHref(g.id) })),
+  ...GAMES.map((g) => ({ label: g.title, sub: `เกม · ${g.sub}`, href: gameHref(g.id) })),
   ...lessons.map((l) => ({ label: l.title, sub: `บทเรียน · ${l.mins}`, href: l.href ?? '/learn' })),
+  { label: 'กระเป๋าแสตมป์', sub: 'แสตมป์ที่เก็บได้จากเกมและฉากซ้อม', href: '/stamps' },
   { label: 'แจ้งจุดเสี่ยง', sub: 'ปักหมุดจุดเสี่ยงบนแผนที่ (สมาชิก)', href: '/report' },
   { label: 'ข่าวสาร', sub: 'ข่าวและประกาศ', href: '/news' },
 ];
@@ -119,7 +123,7 @@ export function SiteSearch({ className = '' }: { className?: string }) {
           // biome-ignore lint/a11y/noNoninteractiveElementToInteractiveRole: ARIA combobox pattern, focus stays in the input
           role="listbox"
           aria-label="ผลการค้นหา"
-          className="absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-2xl border border-line bg-surface py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.16)]"
+          className="jlp-in absolute top-[calc(100%+6px)] right-0 left-0 z-40 overflow-hidden rounded-2xl border border-line bg-surface py-1.5 shadow-[0_12px_32px_rgba(0,0,0,0.16)]"
         >
           {hits.length === 0 ? (
             <li className="px-4 py-3 text-[15px] text-ink-2">ไม่พบ “{q.trim()}” ลองคำอื่น เช่น น้ำท่วม หรือ สยาม</li>

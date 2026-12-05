@@ -1,6 +1,6 @@
 'use client';
 
-import { type ReactNode, useState } from 'react';
+import { type ReactNode, useEffect, useRef, useState } from 'react';
 import type { MarkKind } from '../../_lib/article';
 import { MARK_SWATCH } from './Marked';
 
@@ -32,6 +32,28 @@ export function NewsReader({
   const [mode, setMode] = useState<(typeof MODES)[number][0]>('all');
   const [hidden, setHidden] = useState<MarkKind[]>([]);
   const [size, setSize] = useState(1);
+
+  // The marker pen runs over each highlight as it is scrolled to.
+  const read = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    const marks = read.current?.querySelectorAll<HTMLElement>('.jlp-mark') ?? [];
+    const seen = new IntersectionObserver(
+      (entries) => {
+        for (const { isIntersecting, target } of entries) {
+          if (!isIntersecting) continue;
+          seen.unobserve(target);
+          target.removeAttribute('data-pen');
+        }
+      },
+      { rootMargin: '0px 0px -15% 0px' },
+    );
+    for (const m of marks) {
+      if (m.getBoundingClientRect().top < window.innerHeight) continue;
+      m.dataset.pen = 'off';
+      seen.observe(m);
+    }
+    return () => seen.disconnect();
+  }, []);
 
   return (
     <>
@@ -100,6 +122,7 @@ export function NewsReader({
       >
         {aside && <aside className="lg:sticky lg:top-36 lg:col-start-2 lg:row-start-1 lg:self-start">{aside}</aside>}
         <div
+          ref={read}
           className="jlp-read min-w-0 lg:col-start-1 lg:row-start-1"
           data-mode={mode}
           data-hide={hidden.join(' ')}

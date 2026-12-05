@@ -1,6 +1,6 @@
 /**
- * Gives an account a role: `pnpm db:role <username or email> <user|moderator|admin|agency>`.
- * Moderators check risk reports at /admin/reports. There is no screen for this yet (P14 users).
+ * Gives an account a role: `pnpm db:role <username or email> <user|moderator|editor|admin|agency>`.
+ * For the first admin; after that, admins set roles at /admin/users.
  */
 import { eq, or, sql } from 'drizzle-orm';
 import { drizzle } from 'drizzle-orm/postgres-js';
@@ -8,7 +8,7 @@ import postgres from 'postgres';
 import { databaseUrl } from './env';
 import { users } from './schema';
 
-const ROLES = ['user', 'moderator', 'admin', 'agency'] as const;
+const ROLES = ['user', 'moderator', 'editor', 'admin', 'agency'] as const;
 const [who, role] = process.argv.slice(2);
 if (!who || !ROLES.includes(role as (typeof ROLES)[number])) {
   console.error(`usage: pnpm db:role <username or email> <${ROLES.join('|')}>`);

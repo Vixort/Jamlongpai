@@ -1,5 +1,7 @@
 import Image from 'next/image';
 import Link from 'next/link';
+import { Reveal } from './_components/motion/Reveal';
+import { TypeText } from './_components/motion/TypeText';
 import { PhotoCredit } from './_components/PhotoCredit';
 import { HeroHeader } from './_components/site/HeroHeader';
 import { SiteFooter } from './_components/site/SiteFooter';
@@ -90,14 +92,17 @@ export default async function Home() {
         <section aria-labelledby="hazards-h" className="bg-surface">
           <div className="mx-auto flex max-w-[1920px] flex-col gap-8 px-4 pt-4 pb-16 md:px-8 xl:px-12">
             <div className="flex flex-col gap-2">
-              <h2 id="hazards-h" className="text-balance font-bold text-[28px] md:text-[34px]">
-                ลองจำลองภัยอะไรได้บ้าง
-              </h2>
+              <TypeText
+                id="hazards-h"
+                className="text-balance font-bold text-[28px] md:text-[34px]"
+                text="ลองจำลองภัยอะไรได้บ้าง"
+                inView
+              />
               <p className="max-w-[40em] text-ink-body">
                 แต่ละภัยเลือกพื้นที่ที่เกิดขึ้นได้จริง ชี้หรือแตะการ์ดเพื่อดูสิ่งที่คุณจะได้เห็นในแบบจำลอง
               </p>
             </div>
-            <ul className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
+            <Reveal as="ul" className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6">
               {hazards.map((h) => {
                 const st = hazardStyle[h.id];
                 const photo = hazardPhoto[h.id];
@@ -165,7 +170,7 @@ export default async function Home() {
                   </li>
                 );
               })}
-            </ul>
+            </Reveal>
           </div>
         </section>
 
@@ -182,10 +187,13 @@ export default async function Home() {
           aria-labelledby="how-h"
           className="mx-auto flex max-w-[1920px] flex-col gap-7 px-4 py-14 md:px-8 xl:px-12"
         >
-          <h2 id="how-h" className="text-balance font-bold text-[28px] md:text-[34px]">
-            ใช้งานอย่างไร
-          </h2>
-          <ol className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-6 md:gap-8">
+          <TypeText
+            id="how-h"
+            className="text-balance font-bold text-[28px] md:text-[34px]"
+            text="ใช้งานอย่างไร"
+            inView
+          />
+          <Reveal as="ol" className="grid grid-cols-[repeat(auto-fit,minmax(280px,1fr))] gap-6 md:gap-8">
             {steps.map((s, i) => (
               <li key={s.title} className="flex flex-col gap-3">
                 <div className="relative aspect-[16/10] overflow-hidden rounded-2xl border border-line bg-[#0E1F1D]">
@@ -198,16 +206,19 @@ export default async function Home() {
                 <p className="text-ink-body">{s.body}</p>
               </li>
             ))}
-          </ol>
+          </Reveal>
         </section>
 
         <WaveDivider fill="#1D1B18" />
         <section id="history" aria-labelledby="history-h" className="scroll-mt-4 bg-[#1D1B18] text-paper">
           <div className="mx-auto flex max-w-[1920px] flex-col gap-8 px-4 pt-12 pb-16 md:px-8 xl:px-12">
             <div className="flex flex-col gap-2">
-              <h2 id="history-h" className="text-balance font-bold text-[28px] text-white md:text-[34px]">
-                กรุงเทพฯ เคยเจออะไรมาแล้วบ้าง
-              </h2>
+              <TypeText
+                id="history-h"
+                className="text-balance font-bold text-[28px] text-white md:text-[34px]"
+                text="กรุงเทพฯ เคยเจออะไรมาแล้วบ้าง"
+                inView
+              />
               <p className="text-[#CFC6B8]">
                 เหตุการณ์จริงพร้อมแหล่งที่มา{' '}
                 <Link href="/history" className="font-semibold text-[#FFCF70]">
@@ -244,7 +255,7 @@ export default async function Home() {
               <span className="absolute top-[60px] left-[36%] text-[#CFC6B8] text-[12px]">ฝุ่น PM2.5 กลับมาทุกฤดูหนาว</span>
             </div>
 
-            <ul className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-4.5">
+            <Reveal as="ul" className="grid grid-cols-[repeat(auto-fit,minmax(260px,1fr))] gap-4.5">
               {events.map((e) => {
                 const photo = eventPhoto[e.hazard];
                 return (
@@ -299,7 +310,7 @@ export default async function Home() {
                   </li>
                 );
               })}
-            </ul>
+            </Reveal>
           </div>
         </section>
         <div className="bg-[#1D1B18]">
@@ -312,12 +323,15 @@ export default async function Home() {
           className="mx-auto flex max-w-[1920px] scroll-mt-4 flex-wrap items-start gap-10 px-4 py-14 md:px-8 xl:px-12"
         >
           <div className="flex flex-[1_1_420px] flex-col gap-3">
-            <h2 id="learn-h" className="text-balance font-bold text-[28px] md:text-[34px]">
-              บทเรียนสั้นๆ ก่อนลองจำลอง
-            </h2>
+            <TypeText
+              id="learn-h"
+              className="text-balance font-bold text-[28px] md:text-[34px]"
+              text="บทเรียนสั้นๆ ก่อนลองจำลอง"
+              inView
+            />
             <p className="text-ink-body">อ่านจบใน 5 นาที เหมาะกับนักเรียน ครู และคนที่อยากเข้าใจภัยใกล้ตัว</p>
           </div>
-          <ul className="flex flex-[1_1_520px] flex-col border-line border-b">
+          <Reveal as="ul" className="flex flex-[1_1_520px] flex-col border-line border-b">
             {lessons.map((l) => (
               <li key={l.title} className="flex items-center justify-between gap-4 border-line border-t py-4.5">
                 {l.href ? (
@@ -337,7 +351,7 @@ export default async function Home() {
                 </span>
               </li>
             ))}
-          </ul>
+          </Reveal>
         </section>
       </main>
 

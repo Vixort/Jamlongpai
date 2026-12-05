@@ -1,3 +1,4 @@
+import { hand } from '../_components/reports/hand';
 import { SiteHeader } from '../_components/site/SiteHeader';
 
 /**
@@ -7,7 +8,7 @@ import { SiteHeader } from '../_components/site/SiteHeader';
  */
 export default function MapLayout({ children }: { children: React.ReactNode }) {
   return (
-    <div className="flex h-dvh flex-col overflow-hidden bg-paper">
+    <div className={`${hand.variable} flex h-dvh flex-col overflow-hidden bg-paper`}>
       <SiteHeader />
       <main id="main" className="relative min-h-0 flex-1">
         {children}

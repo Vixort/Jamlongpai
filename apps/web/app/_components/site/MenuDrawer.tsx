@@ -62,7 +62,7 @@ export function MenuDrawer({
       >
         <nav
           aria-label="เมนูหลัก"
-          className="flex h-full w-full flex-col gap-1 overflow-y-auto bg-[#0E1F1D] p-3 text-[#F2F6F4]"
+          className="jlp-slide flex h-full w-full flex-col gap-1 overflow-y-auto bg-[#0E1F1D] p-3 text-[#F2F6F4]"
         >
           <div className="mb-2 flex items-center justify-between gap-2 px-1 py-1">
             <span className="flex items-center gap-2.5 font-bold font-display text-[19px]">

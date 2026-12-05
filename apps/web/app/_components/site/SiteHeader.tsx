@@ -2,10 +2,12 @@
 
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
+import { useEffect, useRef } from 'react';
+import { StampCount } from '../games/StampMark';
 import { AccountMenu, Avatar } from './AccountMenu';
 import { LogoMark, Wordmark } from './Logo';
 import { MenuDrawer } from './MenuDrawer';
-import { isActive, NavIcon, SITE_NAV } from './nav';
+import { isActive, MINE_NAV, NavIcon, SITE_NAV } from './nav';
 import { SiteSearch } from './SiteSearch';
 import { useMe } from './useMe';
 
@@ -21,8 +23,19 @@ const SECTIONS = SITE_NAV.map(({ href, label }) => ({ href, label }));
 export function SiteHeader() {
   const pathname = usePathname();
   const me = useMe();
-  const TABS = [{ href: me ? '/menu' : '/', label: 'วันนี้' }, ...SECTIONS];
+  const TABS = [{ href: me ? '/menu' : '/', label: 'วันนี้' }, ...SECTIONS, ...(me ? [MINE_NAV] : [])];
   const tabOn = (href: string) => (href === '/' ? pathname === '/' : isActive(pathname, href));
+  const tabs = useRef<HTMLUListElement>(null);
+  // Phones scroll the tabs sideways: bring the current one into view.
+  // biome-ignore lint/correctness/useExhaustiveDependencies: a new page or signing in changes the tabs
+  useEffect(() => {
+    const ul = tabs.current;
+    const tab = ul?.querySelector('[aria-current]')?.getBoundingClientRect();
+    if (!ul || !tab) return;
+    const row = ul.getBoundingClientRect();
+    if (tab.right > row.right) ul.scrollLeft += tab.right - row.right + 16;
+    else if (tab.left < row.left) ul.scrollLeft -= row.left - tab.left + 16;
+  }, [pathname, me]);
 
   return (
     <header className="sticky top-0 z-30 border-line border-b bg-surface/95 backdrop-blur-md">
@@ -54,7 +67,10 @@ export function SiteHeader() {
       </div>
       <div className="mx-auto flex max-w-[1920px] items-center justify-between gap-6 md:px-8 xl:px-12">
         <nav aria-label="หมวดหลัก" className="min-w-0 flex-1">
-          <ul className="flex gap-1 overflow-x-auto px-2 [scrollbar-width:none] md:px-0 [&::-webkit-scrollbar]:hidden">
+          <ul
+            ref={tabs}
+            className="flex gap-1 overflow-x-auto px-2 [scrollbar-width:none] md:px-0 [&::-webkit-scrollbar]:hidden"
+          >
             {TABS.map((t) => {
               const on = tabOn(t.href);
               return (
@@ -62,18 +78,19 @@ export function SiteHeader() {
                   <Link
                     href={t.href}
                     aria-current={on ? 'page' : undefined}
-                    className={`flex min-h-12 items-center whitespace-nowrap border-b-[3px] px-2.5 font-semibold text-[16px] no-underline lg:px-3 ${
+                    className={`flex min-h-12 items-center whitespace-nowrap border-b-[3px] px-2.5 font-semibold text-[16px] no-underline lg:max-xl:px-2 lg:max-xl:text-[15px] xl:px-3 ${
                       on ? 'border-primary text-primary' : 'border-transparent text-ink-body hover:text-ink'
                     }`}
                   >
                     {t.label}
+                    {t.href === '/stamps' && <StampCount />}
                   </Link>
                 </li>
               );
             })}
           </ul>
         </nav>
-        <SiteSearch className="hidden w-[300px] flex-none py-2 md:block lg:w-[360px]" />
+        <SiteSearch className="hidden w-[300px] flex-none py-2 md:block lg:w-[200px] xl:w-[300px] 2xl:w-[360px]" />
       </div>
     </header>
   );

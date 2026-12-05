@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { Reveal } from '../_components/motion/Reveal';
 
 /**
  * A titled row of cards with "ดูทั้งหมด ›". Phones scroll it sideways (cards snap, the next one
@@ -40,11 +41,12 @@ export function Rail({
           </Link>
         )}
       </div>
-      <ul
+      <Reveal
+        as="ul"
         className={`flex snap-x snap-mandatory scroll-px-4 gap-4 overflow-x-auto px-4 pb-2 [scrollbar-width:none] md:grid md:overflow-visible md:px-0 md:pb-0 [&::-webkit-scrollbar]:hidden [&>li]:w-[78%] [&>li]:flex-none [&>li]:snap-start sm:[&>li]:w-[46%] md:[&>li]:w-auto ${grid}`}
       >
         {children}
-      </ul>
+      </Reveal>
     </section>
   );
 }

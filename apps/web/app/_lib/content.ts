@@ -38,7 +38,8 @@ async function orElse<T>(what: string, run: () => Promise<T>, fallback: T): Prom
 
 const visible = () => and(eq(news.status, 'published'), lte(news.publishedAt, new Date()));
 
-function toNews(r: typeof news.$inferSelect): NewsItem {
+/** A stored story as the pages show it, whatever its status (the editor previews drafts). */
+export function toNews(r: typeof news.$inferSelect): NewsItem {
   return {
     slug: r.slug,
     title: r.title,

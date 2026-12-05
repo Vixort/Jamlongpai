@@ -1,4 +1,5 @@
 import type { ReactNode } from 'react';
+import { isStaff } from '../../_lib/roles';
 
 export interface NavItem {
   href: string;
@@ -13,6 +14,7 @@ const I = {
   news: <path d="M4 5h13v14H6a2 2 0 0 1-2-2V5ZM17 9h3v8a2 2 0 0 1-2 2M7 9h7M7 12h7M7 15h4" />,
   history: <path d="M12 7v5l3 2M3.5 12a8.5 8.5 0 1 0 2.5-6M3 4v4h4" />,
   learn: <path d="M3 8l9-4 9 4-9 4-9-4ZM7 10v5c0 1.5 2.5 3 5 3s5-1.5 5-3v-5M21 8v6" />,
+  stamps: <path d="M5 8h14v12H5zM9 8V6a3 3 0 0 1 6 0v2M9 12h6v4H9z" />,
   report: <path d="M12 21s-7-6-7-11a7 7 0 1 1 14 0c0 5-7 11-7 11ZM12 7v4M12 13.5h.01" />,
   home: <path d="M4 11l8-7 8 7M6 9.5V20h12V9.5M10 20v-5h4v5" />,
   menu: <path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z" />,
@@ -44,19 +46,20 @@ export const SITE_NAV: NavItem[] = [
   { href: '/news', label: 'ข่าวสาร', icon: I.news },
   { href: '/history', label: 'ประวัติภัย', icon: I.history },
   { href: '/learn', label: 'เรียนรู้', icon: I.learn },
+  { href: '/stamps', label: 'กระเป๋าแสตมป์', icon: I.stamps },
   { href: '/report', label: 'แจ้งจุดเสี่ยง', icon: I.report, member: true },
 ];
 
-/** The person's own pages: the header's account menu and the drawer. */
-export const MY_NAV: NavItem[] = [
-  { href: '/account', label: 'บัญชีของฉัน', icon: I.account },
-  { href: '/reports/mine', label: 'รายงานของฉัน', icon: I.mine },
-];
+/** Signed-in people have this as a tab in the header. */
+export const MINE_NAV: NavItem = { href: '/reports/mine', label: 'รายงานของฉัน', icon: I.mine };
+
+/** The person's own pages: the drawer and the footer. */
+export const MY_NAV: NavItem[] = [{ href: '/account', label: 'บัญชีของฉัน', icon: I.account }, MINE_NAV];
 
 const MOD_NAV: NavItem[] = [{ href: '/admin', label: 'ผู้ดูแลระบบ', icon: I.review }];
 
-/** `MY_NAV`, plus the review desk for moderators and admins. */
-export const myNav = (role: string) => (role === 'moderator' || role === 'admin' ? [...MY_NAV, ...MOD_NAV] : MY_NAV);
+/** `MY_NAV`, plus the team's pages for those who work there. */
+export const myNav = (role: string) => (isStaff(role) ? [...MY_NAV, ...MOD_NAV] : MY_NAV);
 
 export const HOME_ICON = I.home;
 

@@ -4,7 +4,7 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { useEffect, useRef } from 'react';
 import { logout } from '../../_lib/auth/actions';
-import { myNav, NavIcon } from './nav';
+import { MINE_NAV, myNav, NavIcon } from './nav';
 import { forgetMe, type MeState } from './useMe';
 
 /** First letter of the username in a circle, the person's mark in the header. */
@@ -74,18 +74,20 @@ export function AccountMenu({ me }: { me: MeState }) {
           <path d="m6 9 6 6 6-6" />
         </NavIcon>
       </summary>
-      <div className="absolute top-[calc(100%+8px)] right-0 z-40 w-64 rounded-2xl border border-line bg-surface p-2 shadow-[0_12px_32px_rgba(0,0,0,0.18)]">
+      <div className="jlp-in absolute top-[calc(100%+8px)] right-0 z-40 w-64 rounded-2xl border border-line bg-surface p-2 shadow-[0_12px_32px_rgba(0,0,0,0.18)]">
         <p className="border-line border-b px-3 pt-1 pb-2 text-[14px] text-ink-2">
           เข้าสู่ระบบเป็น <span className="font-semibold text-ink">@{me.username}</span>
         </p>
         <ul className="flex flex-col pt-1">
-          {myNav(me.role).map((n) => (
-            <li key={n.href}>
-              <Link href={n.href} className={item}>
-                {n.label}
-              </Link>
-            </li>
-          ))}
+          {myNav(me.role)
+            .filter((n) => n !== MINE_NAV)
+            .map((n) => (
+              <li key={n.href}>
+                <Link href={n.href} className={item}>
+                  {n.label}
+                </Link>
+              </li>
+            ))}
           <li className="mt-1 border-line border-t pt-1">
             <form action={logout} onSubmit={forgetMe}>
               <button type="submit" className={item}>

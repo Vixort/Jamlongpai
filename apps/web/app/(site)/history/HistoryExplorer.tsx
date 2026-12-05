@@ -5,6 +5,8 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { type MouseEvent, useCallback, useEffect, useRef, useState } from 'react';
+import { Reveal } from '../../_components/motion/Reveal';
+import { useTyped } from '../../_components/motion/useTyped';
 import { Marked } from '../../_components/news/Marked';
 import type { Inline } from '../../_lib/article';
 
@@ -55,6 +57,9 @@ export function HistoryExplorer({ events }: { events: HistoryItem[] }) {
   const at = now ? list.indexOf(now) : -1;
   const prev = list[(at - 1 + list.length) % list.length];
   const next = list[(at + 1) % list.length];
+
+  // The story below the photos is deleted and typed again, so it stays on the old event a moment longer.
+  const { root: story, shown } = useTyped<HistoryItem | undefined, HTMLDivElement>(now, now?.slug);
 
   const top = useRef<HTMLElement>(null);
   const band = useRef<HTMLDivElement>(null);
@@ -116,7 +121,7 @@ export function HistoryExplorer({ events }: { events: HistoryItem[] }) {
     return () => window.removeEventListener('keydown', onKey);
   }, [next, prev, open]);
 
-  if (!now || !prev || !next) return null;
+  if (!now || !prev || !next || !shown) return null;
 
   const kinds = [...new Set(events.map((e) => e.kind))];
   const choose = (k: string | null) => {
@@ -228,29 +233,37 @@ export function HistoryExplorer({ events }: { events: HistoryItem[] }) {
         </div>
 
         <div
+          ref={story}
+          data-hold=""
           aria-live="polite"
           className="grid bg-[#171512] text-surface md:min-h-[392px] md:grid-cols-2 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,.9fr)_minmax(0,1fr)]"
         >
           <div className="flex flex-col gap-3 px-4 pt-7 pb-5 md:col-span-2 md:px-8 xl:col-span-1 xl:px-12">
-            <p className="font-semibold text-[#D9D2C4] text-[16px]">
-              {now.when} · {now.place}
+            <p data-type="story" className="font-semibold text-[#D9D2C4] text-[16px]">
+              {shown.when} · {shown.place}
             </p>
-            <h2 className="text-balance font-bold text-[27px] text-white leading-[1.35] xl:text-[34px]">{now.title}</h2>
-            <p className="text-[18px] leading-[1.8]">
-              <Marked inline={now.text} />
+            <h2
+              data-type="story"
+              className="text-balance font-bold text-[27px] text-white leading-[1.35] xl:text-[34px]"
+            >
+              {shown.title}
+            </h2>
+            <p data-type="story" className="text-[18px] leading-[1.8]">
+              <Marked inline={shown.text} />
             </p>
-            {now.link && (
+            {shown.link && (
               <Link
-                href={now.link.href}
+                data-fade=""
+                href={shown.link.href}
                 className="flex min-h-11 items-center self-start font-bold text-[#FFCF70] underline-offset-[5px]"
               >
-                {now.link.label}
+                {shown.link.label}
               </Link>
             )}
-            <p className="mt-auto flex flex-wrap gap-x-5 text-[#B8AFA1] text-[14px]">
+            <p data-fade="" className="mt-auto flex flex-wrap gap-x-5 text-[#B8AFA1] text-[14px]">
               <span>
                 ที่มา:{' '}
-                {now.sources.map(([name, url], i) => (
+                {shown.sources.map(([name, url], i) => (
                   <span key={url}>
                     {i > 0 && ', '}
                     <a href={url} target="_blank" rel="noopener noreferrer" className="text-[#D9D2C4]">
@@ -260,19 +273,20 @@ export function HistoryExplorer({ events }: { events: HistoryItem[] }) {
                 ))}
               </span>
               <a
-                href={now.pic.page}
+                href={shown.pic.page}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="text-[#B8AFA1] no-underline hover:underline"
               >
-                ภาพ: {now.pic.credit}
+                ภาพ: {shown.pic.credit}
               </a>
             </p>
           </div>
           <dl className="flex flex-col justify-center px-4 py-4 md:px-8 xl:px-6">
-            {now.facts.map(([figure, meaning]) => (
+            {shown.facts.map(([figure, meaning]) => (
               <div
                 key={meaning}
+                data-fade=""
                 className="grid grid-cols-[148px_minmax(0,1fr)] items-center gap-3.5 border-[#3E3932] border-t py-3 first:border-t-0"
               >
                 <dt className="order-2 text-[#D9D2C4] text-[16px] leading-relaxed">{meaning}</dt>
@@ -286,10 +300,15 @@ export function HistoryExplorer({ events }: { events: HistoryItem[] }) {
           </dl>
           <div className="flex flex-col justify-center gap-3 bg-[#0A403B] px-4 py-7 md:px-8 xl:px-10">
             <h3 className="font-semibold text-[#FFCF70] text-[20px]">ถ้าเกิดอีก</h3>
-            <p className="text-balance font-display font-semibold text-[23px] text-white leading-normal">
-              {now.todo[0]}
+            <p
+              data-type="todo"
+              className="text-balance font-display font-semibold text-[23px] text-white leading-normal"
+            >
+              {shown.todo[0]}
             </p>
-            <p className="text-[#DCEBE6] text-[17px]">{now.todo[1]}</p>
+            <p data-type="todo" className="text-[#DCEBE6] text-[17px]">
+              {shown.todo[1]}
+            </p>
           </div>
         </div>
       </section>
@@ -303,7 +322,7 @@ export function HistoryExplorer({ events }: { events: HistoryItem[] }) {
             {list.length} เหตุการณ์ พ.ศ. {list.at(-1)?.year} ถึง {list[0]?.year}
           </p>
         </div>
-        <ul className="border-[#C9BDA9] border-b">
+        <Reveal as="ul" className="border-[#C9BDA9] border-b">
           {list.map((e) => (
             <li key={e.slug} className="border-[#C9BDA9] border-t">
               <Link
@@ -334,7 +353,7 @@ export function HistoryExplorer({ events }: { events: HistoryItem[] }) {
               </Link>
             </li>
           ))}
-        </ul>
+        </Reveal>
       </section>
     </div>
   );

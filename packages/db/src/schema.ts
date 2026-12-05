@@ -5,6 +5,7 @@
  */
 import { sql } from 'drizzle-orm';
 import {
+  type AnyPgColumn,
   boolean,
   date,
   geometry,
@@ -21,8 +22,11 @@ import {
 } from 'drizzle-orm/pg-core';
 import type { EventDetails } from './events';
 
-/** user = anyone who signed up; moderator = our team and volunteers from other agencies who check reports; agency = API access (later). */
-export const userRole = pgEnum('user_role', ['user', 'moderator', 'admin', 'agency']);
+/**
+ * user = anyone who signed up; moderator = our team and volunteers from other agencies who check
+ * reports; editor = writes the news; agency = API access (later).
+ */
+export const userRole = pgEnum('user_role', ['user', 'moderator', 'admin', 'agency', 'editor']);
 export const hazardType = pgEnum('hazard_type', [
   'flood',
   'fire',
@@ -46,7 +50,8 @@ export const reportCategory = pgEnum('report_category', [
 ]);
 /**
  * pending → verified → forwarded → resolved; needs_info waits for the reporter; rejected = "no problem
- * found" (honest mistake); spam = false or abusive report (gives the reporter a strike).
+ * found" (honest mistake); spam = false or abusive report (gives the reporter a strike); merged = the
+ * same thing as an earlier report (`merged_into`), which carries on for both.
  */
 export const reportStatus = pgEnum('report_status', [
   'pending',
@@ -56,6 +61,7 @@ export const reportStatus = pgEnum('report_status', [
   'rejected',
   'needs_info',
   'spam',
+  'merged',
 ]);
 
 const created = () => timestamp('created_at', { withTimezone: true }).notNull().defaultNow();
@@ -83,6 +89,8 @@ export const users = pgTable(
     strikes: integer('strikes').notNull().default(0),
     /** No new reports or confirmations until then. */
     suspendedUntil: timestamp('suspended_until', { withTimezone: true }),
+    /** A moderator who only checks these report categories (a volunteer from an agency); null = all. */
+    reviewCategories: jsonb('review_categories').$type<string[]>(),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -155,7 +163,7 @@ export const hazardEvents = pgTable(
   (t) => [index('hazard_events_hazard_idx').on(t.hazard), index('hazard_events_geom_idx').using('gist', t.geom)],
 );
 
-/** News and notices, readable without signing in. Written by admins (an editor comes with N1). */
+/** News and notices, readable without signing in. Written at /admin/news. */
 export const news = pgTable(
   'news',
   {
@@ -165,7 +173,7 @@ export const news = pgTable(
     title: text('title').notNull(),
     /** One or two sentences, shown in cards. */
     summary: text('summary').notNull(),
-    /** Plain paragraphs separated by blank lines. */
+    /** In the small markup of apps/web/app/_lib/article.ts. */
     body: text('body').notNull(),
     hazard: hazardType('hazard'),
     coverUrl: text('cover_url'),
@@ -203,6 +211,8 @@ export const riskReports = pgTable(
     geom: geometry('geom', { type: 'point', mode: 'xy', srid: 4326 }).notNull(),
     /** File name in the upload folder (see apps/web/app/_lib/reports/photos.ts); EXIF already removed. */
     photo: text('photo'),
+    /** What the photo looks like, as 64 bits (0/1 characters), to spot the same picture sent twice. */
+    photoHash: text('photo_hash'),
     status: reportStatus('status').notNull().default('pending'),
     /** From the moderator, shown to the reporter. */
     moderatorNote: text('moderator_note'),
@@ -212,8 +222,10 @@ export const riskReports = pgTable(
     confirmCount: integer('confirm_count').notNull().default(0),
     /** Moderators only; the reporter never sees it. */
     internalNote: text('internal_note'),
-    /** From an account under 7 days old: two different moderators must verify it. */
+    /** From a new account, or one sending unusually many: two different moderators must verify it. */
     needsTwoReviews: boolean('needs_two_reviews').notNull().default(false),
+    /** The report this one was merged into (status = merged). */
+    mergedInto: uuid('merged_into').references((): AnyPgColumn => riskReports.id, { onDelete: 'set null' }),
     createdAt: created(),
     updatedAt: updated(),
   },
@@ -254,6 +266,39 @@ export const reportReviews = pgTable(
     createdAt: created(),
   },
   (t) => [index('report_reviews_report_idx').on(t.reportId, t.createdAt)],
+);
+
+/** Who takes care of which kind of problem. Never deleted, only switched off, so past forwards keep their name. */
+export const agencies = pgTable('agencies', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  name: text('name').notNull().unique(),
+  /** How the team reaches them, e.g. "โทร 1130". */
+  contact: text('contact').notNull(),
+  /** Report categories they look after; used to suggest them when forwarding. */
+  categories: jsonb('categories').$type<string[]>().notNull().default([]),
+  active: boolean('active').notNull().default(true),
+  createdAt: created(),
+  updatedAt: updated(),
+});
+
+/** A report passed on to an agency: by whom, how and when. The team sends it; this is the record. */
+export const reportForwards = pgTable(
+  'report_forwards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    reportId: uuid('report_id')
+      .notNull()
+      .references(() => riskReports.id, { onDelete: 'cascade' }),
+    agencyId: uuid('agency_id')
+      .notNull()
+      .references(() => agencies.id),
+    channel: text('channel', { enum: ['traffy', 'phone', 'email', 'letter'] }).notNull(),
+    /** The agency's own case number, for following up. */
+    reference: text('reference'),
+    sentBy: uuid('sent_by').references(() => users.id, { onDelete: 'set null' }),
+    createdAt: created(),
+  },
+  (t) => [index('report_forwards_report_idx').on(t.reportId, t.createdAt)],
 );
 
 /**

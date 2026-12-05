@@ -1,8 +1,8 @@
 import 'server-only';
 import { getDb, reportConfirms, riskReports } from '@jamlongpai/db';
-import { and, desc, eq, inArray, or, sql } from 'drizzle-orm';
+import { and, desc, eq, inArray, or, type SQL, sql } from 'drizzle-orm';
 import type { CurrentUser } from '../auth/session';
-import { type Category, isModerator, PUBLIC_STATUSES, type Status } from './labels';
+import { type Category, isModerator, PUBLIC_STATUSES, reviewScope, type Status } from './labels';
 
 /** One point on the report map, already trimmed to what this viewer may see. */
 export interface MapReport {
@@ -33,6 +33,7 @@ const MAP_LIMIT = 3000;
  */
 export async function listMapReports(me: CurrentUser): Promise<MapReport[]> {
   const mod = isModerator(me.role);
+  const scope = reviewScope(me);
   const db = getDb();
   const rows = await db
     .select({
@@ -54,7 +55,12 @@ export async function listMapReports(me: CurrentUser): Promise<MapReport[]> {
       or(
         inArray(riskReports.status, PUBLIC_STATUSES),
         eq(riskReports.userId, me.id),
-        mod ? inArray(riskReports.status, ['pending', 'needs_info']) : undefined,
+        mod
+          ? and(
+              inArray(riskReports.status, ['pending', 'needs_info']),
+              scope ? inArray(riskReports.category, scope) : undefined,
+            )
+          : undefined,
       ),
     )
     .orderBy(desc(riskReports.createdAt))
@@ -73,7 +79,7 @@ export async function listMapReports(me: CurrentUser): Promise<MapReport[]> {
       observedAt: r.observedAt.toISOString(),
       confirmCount: r.confirmCount,
       confirmedByMe: r.confirmedByMe,
-      photoUrl: r.photo && (mine || mod) ? photoUrl(r.id, r.photo) : null,
+      photoUrl: r.photo && (mine || (mod && (scope?.includes(r.category) ?? true))) ? photoUrl(r.id, r.photo) : null,
     };
   });
 }
@@ -89,6 +95,23 @@ export async function getMyReport(id: string, userId: string) {
     .from(riskReports)
     .where(and(eq(riskReports.id, id), eq(riskReports.userId, userId)));
   return row ?? null;
+}
+
+/** How the report that another one was merged into is doing. */
+export async function mainReport(id: string) {
+  const [row] = await getDb().select({ status: riskReports.status }).from(riskReports).where(eq(riskReports.id, id));
+  return row ?? null;
+}
+
+/**
+ * Call before deleting reports: anything merged into them goes back to the queue, so the problem
+ * doesn't disappear with the first person's report.
+ */
+export async function releaseMerged(tx: Pick<ReturnType<typeof getDb>, 'select' | 'update'>, going: SQL | undefined) {
+  await tx
+    .update(riskReports)
+    .set({ status: 'pending', mergedInto: null })
+    .where(inArray(riskReports.mergedInto, tx.select({ id: riskReports.id }).from(riskReports).where(going)));
 }
 
 export const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

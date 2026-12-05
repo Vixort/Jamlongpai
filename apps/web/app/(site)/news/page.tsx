@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
+import { Reveal } from '../../_components/motion/Reveal';
+import { TypeGroup, TypeText } from '../../_components/motion/TypeText';
 import { CoverCredit, NewsStory, newsKind } from '../../_components/news/NewsBlocks';
 import { NewsFilter } from '../../_components/news/NewsFilter';
 import { PhotoCredit } from '../../_components/PhotoCredit';
@@ -54,15 +56,17 @@ function Lead({ n }: { n: NewsItem }) {
           </>
         )}
       </div>
-      <div className="flex flex-col justify-center gap-5 px-4 py-9 md:px-8 lg:px-12 lg:py-14">
+      <TypeGroup className="flex flex-col justify-center gap-5 px-4 py-9 md:px-8 lg:px-12 lg:py-14">
         <p className="font-semibold text-[#FFCF70] text-[16px]">
           {newsKind(n)}, <time dateTime={n.publishedAt.toISOString()}>{thaiDate(n.publishedAt)}</time>
         </p>
-        <h1 className="text-balance font-bold text-[30px] leading-[1.3] md:text-[38px] xl:text-[46px]">{n.title}</h1>
+        <h1 data-type="" className="text-balance font-bold text-[30px] leading-[1.3] md:text-[38px] xl:text-[46px]">
+          {n.title}
+        </h1>
         {points.length > 0 ? (
           <ul className="flex flex-col items-start gap-3 text-[18px]">
             {points.map((p) => (
-              <li key={p.id}>
+              <li key={p.id} data-fade="">
                 <Link href={`/news/${n.slug}#${p.id}`} className="jlp-mark no-underline hover:underline">
                   {p.label}
                 </Link>
@@ -70,7 +74,9 @@ function Lead({ n }: { n: NewsItem }) {
             ))}
           </ul>
         ) : (
-          <p className="text-[#E8E1D4] text-[18px]">{n.summary}</p>
+          <p data-type="" className="text-[#E8E1D4] text-[18px]">
+            {n.summary}
+          </p>
         )}
         <Link
           href={`/news/${n.slug}`}
@@ -78,7 +84,7 @@ function Lead({ n }: { n: NewsItem }) {
         >
           อ่านเรื่องนี้
         </Link>
-      </div>
+      </TypeGroup>
     </section>
   );
 }
@@ -107,14 +113,12 @@ export default async function NewsPage() {
 
       <section aria-labelledby="years-h" className="flex flex-col gap-7 bg-primary-strong pt-12 text-surface md:pt-14">
         <div className={`mx-auto flex w-full max-w-[1920px] flex-wrap items-center justify-between gap-x-8 ${gutter}`}>
-          <h2 id="years-h" className="font-bold text-[26px] md:text-[32px]">
-            เหตุการณ์จริงที่ควรจำ
-          </h2>
+          <TypeText id="years-h" className="font-bold text-[26px] md:text-[32px]" text="เหตุการณ์จริงที่ควรจำ" inView />
           <Link href="/history" className="flex min-h-11 items-center font-semibold text-[#FFCF70]">
             ดูประวัติภัยทั้งหมด
           </Link>
         </div>
-        <div className="grid gap-1 md:grid-cols-[1.5fr_1fr_1fr]">
+        <Reveal className="grid gap-1 md:grid-cols-[1.5fr_1fr_1fr]">
           {YEARS.map((y) => (
             <figure key={y.year} className="flex flex-col">
               <div className="relative h-[240px] md:h-[340px]">
@@ -133,7 +137,7 @@ export default async function NewsPage() {
               </figcaption>
             </figure>
           ))}
-        </div>
+        </Reveal>
       </section>
 
       <section

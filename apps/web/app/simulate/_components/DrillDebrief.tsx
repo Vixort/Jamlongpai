@@ -1,5 +1,7 @@
 import Link from 'next/link';
 import { useEffect, useRef } from 'react';
+import { STAMPS } from '../../_lib/games';
+import { earnStamp } from '../../_lib/stamps';
 import { type Drill, LEVEL_LABEL, type Level, levelOf, maxPoints, SCORE_LABEL, type Score } from '../_lib/drills';
 import { ChoiceResult, VERDICT, type WalkResult } from './DrillPanel';
 
@@ -38,6 +40,8 @@ export function DrillDebrief({
 }) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
+  // Finishing a drill earns its own stamp, whatever the result.
+  useEffect(() => earnStamp(drill.id), [drill.id]);
 
   const max = maxPoints(drill);
   const got: Record<Score, number> = { safety: 0, property: 0, prep: 0 };
@@ -80,8 +84,12 @@ export function DrillDebrief({
           </header>
 
           <ul className={`grid gap-3 ${scores.length > 2 ? 'sm:grid-cols-3' : 'sm:grid-cols-2'}`}>
-            {scores.map((s) => (
-              <li key={s.k} className="flex flex-col gap-2 rounded-[16px] bg-surface-muted p-4">
+            {scores.map((s, i) => (
+              <li
+                key={s.k}
+                style={{ animationDelay: `${0.15 + i * 0.12}s` }}
+                className="jlp-in flex flex-col gap-2 rounded-[16px] bg-surface-muted p-4"
+              >
                 <span className="text-[14px] text-ink-2">{SCORE_LABEL[s.k]}</span>
                 <span className={`self-start rounded-full px-3 py-0.5 font-bold text-[15px] ${LEVEL_CLS[s.level]}`}>
                   {LEVEL_LABEL[s.level]}
@@ -92,7 +100,7 @@ export function DrillDebrief({
                   aria-label={`${s.got} จาก ${s.max} คะแนน`}
                 >
                   <span
-                    className="block h-full rounded-full bg-primary"
+                    className="jlp-grow block h-full rounded-full bg-primary"
                     style={{ width: `${s.max ? Math.min(100, (s.got / s.max) * 100) : 100}%` }}
                   />
                 </span>
@@ -168,6 +176,12 @@ export function DrillDebrief({
             className="flex min-h-12 items-center rounded-full border-2 border-primary px-6 font-bold text-[16px] text-primary hover:bg-primary-tint"
           >
             {EXPLORE[drill.hazard]}
+          </Link>
+          <Link
+            href="/stamps"
+            className="flex min-h-12 items-center px-2 font-bold text-[16px] text-primary underline hover:text-primary-strong"
+          >
+            ได้แสตมป์ "{STAMPS.find((x) => x.id === drill.id)?.name}" ดูในกระเป๋า
           </Link>
         </div>
       </article>

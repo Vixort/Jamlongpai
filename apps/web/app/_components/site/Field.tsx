@@ -69,7 +69,7 @@ export function Field({
 export function FormError({ children }: { children?: string }) {
   if (!children) return null;
   return (
-    <p role="alert" className="rounded-[12px] bg-alert-tint px-4 py-3 font-medium text-[15px] text-alert">
+    <p role="alert" className="jlp-in rounded-[12px] bg-alert-tint px-4 py-3 font-medium text-[15px] text-alert">
       {children}
     </p>
   );

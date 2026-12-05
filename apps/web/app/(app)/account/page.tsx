@@ -1,5 +1,6 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
+import { Reveal } from '../../_components/motion/Reveal';
 import { Avatar } from '../../_components/site/AccountMenu';
 import { signOutDevice } from '../../_lib/auth/actions';
 import { listSessions, requireUser } from '../../_lib/auth/session';
@@ -96,7 +97,7 @@ export default async function Page() {
                 </form>
               )}
             </div>
-            <ul className="flex flex-col gap-3.5">
+            <Reveal as="ul" className="flex flex-col gap-3.5">
               {devices.map((d) => (
                 <li key={d.id} className="flex min-h-12 items-center justify-between gap-3">
                   <div className="min-w-0">
@@ -115,7 +116,7 @@ export default async function Page() {
                   )}
                 </li>
               ))}
-            </ul>
+            </Reveal>
           </Section>
         </div>
 

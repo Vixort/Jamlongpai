@@ -18,12 +18,12 @@ export function HeroHeader() {
             <LogoMark />
             <Wordmark onDark />
           </Link>
-          <nav aria-label="เมนูหลัก" className="hidden items-center gap-1 lg:flex">
+          <nav aria-label="เมนูหลัก" className="hidden items-center gap-1 xl:flex">
             {SITE_NAV.map((n) => (
               <Link
                 key={n.href}
                 href={n.href}
-                className="flex min-h-11 items-center rounded-lg px-3.5 text-[#E8EFEC] no-underline hover:bg-white/10"
+                className="flex min-h-11 items-center whitespace-nowrap rounded-lg px-3 text-[#E8EFEC] no-underline hover:bg-white/10"
               >
                 {n.label}
               </Link>
@@ -32,23 +32,23 @@ export function HeroHeader() {
           <div className="flex items-center gap-2">
             <Link
               href="/simulate/dindaeng-ratchathewi"
-              className="flex min-h-11 items-center rounded-[10px] border border-white/16 bg-white/12 px-3.5 font-semibold text-white no-underline hover:bg-white/20 lg:hidden"
+              className="flex min-h-11 items-center rounded-[10px] border border-white/16 bg-white/12 px-3.5 font-semibold text-white no-underline hover:bg-white/20 xl:hidden"
             >
               ลองจำลองภัย
             </Link>
             <Link
               href="/signup"
-              className="hidden min-h-11 items-center rounded-full px-4 font-semibold text-white no-underline hover:bg-white/10 lg:flex"
+              className="hidden min-h-11 items-center rounded-full px-4 font-semibold text-white no-underline hover:bg-white/10 xl:flex"
             >
               สมัครสมาชิก
             </Link>
             <Link
               href="/login"
-              className="hidden min-h-11 items-center rounded-full bg-accent px-4 font-semibold text-[#1A1206] no-underline hover:bg-[#F0B45A] lg:flex"
+              className="hidden min-h-11 items-center rounded-full bg-accent px-4 font-semibold text-[#1A1206] no-underline hover:bg-[#F0B45A] xl:flex"
             >
               เข้าสู่ระบบ
             </Link>
-            <MenuDrawer className="flex size-11 cursor-pointer items-center justify-center rounded-[10px] text-white hover:bg-white/10 lg:hidden">
+            <MenuDrawer className="flex size-11 cursor-pointer items-center justify-center rounded-[10px] text-white hover:bg-white/10 xl:hidden">
               <NavIcon className="size-6">
                 <path d="M4 7h16M4 12h16M4 17h16" />
               </NavIcon>

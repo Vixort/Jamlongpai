@@ -1,4 +1,5 @@
 import Image from 'next/image';
+import { Reveal } from '../_components/motion/Reveal';
 import { PhotoCredit } from '../_components/PhotoCredit';
 import { type Photo, photos } from '../_lib/photos';
 import { hazardLook } from './content';
@@ -29,7 +30,10 @@ export function PhotoMosaic() {
           </h2>
           <p className="text-[15px] text-ink-2">ภัยที่เราจำลอง เคยเกิดขึ้นจริงแล้วทั้งนั้น</p>
         </div>
-        <ul className="grid auto-rows-[180px] grid-cols-2 gap-2.5 sm:auto-rows-[220px] md:gap-3 lg:auto-rows-[260px] lg:grid-cols-4 2xl:auto-rows-[320px]">
+        <Reveal
+          as="ul"
+          className="grid auto-rows-[180px] grid-cols-2 gap-2.5 sm:auto-rows-[220px] md:gap-3 lg:auto-rows-[260px] lg:grid-cols-4 2xl:auto-rows-[320px]"
+        >
           {tiles.map(({ photo, span, sizes }, i) => {
             const look = hazardLook[photo.hazard];
             return (
@@ -61,7 +65,7 @@ export function PhotoMosaic() {
               </li>
             );
           })}
-        </ul>
+        </Reveal>
       </div>
     </section>
   );

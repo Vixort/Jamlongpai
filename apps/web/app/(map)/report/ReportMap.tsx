@@ -2,17 +2,18 @@
 import 'maplibre-gl/dist/maplibre-gl.css';
 import type { GeoJSONSource, GeolocateControl, Marker, Map as MlMap, PaddingOptions } from 'maplibre-gl';
 import { type RefObject, useEffect, useRef, useState } from 'react';
+import { CATEGORY_PATHS } from '../../_components/reports/bits';
 import { CATEGORIES, CATEGORY_IDS, type Category } from '../../_lib/reports/labels';
 import type { MapReport } from '../../_lib/reports/queries';
 
 /**
  * The Bangkok base map for risk reports: OpenFreeMap's free vector tiles (OpenStreetMap data, no key)
- * drawn by MapLibre, in OpenFreeMap's colourful "Bright" style. Reports are coloured circles; your own reports still waiting for review are
- * hollow. Tap empty map to drop a pin (drag it to adjust), tap a circle to open it.
+ * drawn by MapLibre, in OpenFreeMap's colourful "Bright" style. Reports are postage stamps; the ones still
+ * waiting for review are pale. Tap empty map to drop a pin (drag it to adjust), tap a stamp to open it.
  */
 // "Bright": colourful, with names and icons of shops, malls, schools and temples when zoomed in.
 const STYLE = 'https://tiles.openfreemap.org/styles/bright';
-const CENTER: [number, number] = [100.5231, 13.7466];
+export const CENTER: [number, number] = [100.5231, 13.7466];
 const MAX_BOUNDS: [[number, number], [number, number]] = [
   [99.9, 13.2],
   [101.25, 14.25],
@@ -34,12 +35,50 @@ export interface MapApi {
   locate(): void;
 }
 
-const colorExpr = [
-  'match',
-  ['get', 'category'],
-  ...CATEGORY_IDS.flatMap((c) => [c, CATEGORIES[c].color]),
-  '#5F5A52',
-] as unknown as string;
+/** The pin of a new report: a letter is on its way from here. Its tip is 3 px above the bottom of the 60 x 76 image. */
+export const PIN_SRC = `data:image/svg+xml,${encodeURIComponent(
+  '<svg xmlns="http://www.w3.org/2000/svg" width="60" height="76" viewBox="0 0 60 76"><path d="M30 73S4 47 4 29a26 26 0 1 1 52 0c0 18-26 44-26 44Z" fill="#0F5C55" stroke="#fff" stroke-width="4"/><rect x="16" y="19" width="28" height="20" rx="2.5" fill="#FFB547"/><path d="M17 21l13 9 13-9" fill="none" stroke="#1A1206" stroke-width="2.2" stroke-linejoin="round"/></svg>',
+)}`;
+
+/** A stamp for the map, drawn at twice its 40 x 48 size. Pale for reports waiting for review. */
+function drawStamp(category: Category, look: 'plain' | 'pale' | 'on'): ImageData | null {
+  const kind = CATEGORIES[category];
+  const c = document.createElement('canvas');
+  c.width = 80;
+  c.height = 96;
+  const g = c.getContext('2d');
+  if (!g) return null;
+  g.scale(2, 2);
+  g.fillStyle = look === 'on' ? '#FFB547' : '#FFFDF8';
+  g.fillRect(1, 1, 38, 46);
+  // A thin edge, so the paper shows on pale streets; then the holes.
+  g.strokeStyle = 'rgba(29,27,24,0.45)';
+  g.strokeRect(1, 1, 38, 46);
+  g.globalCompositeOperation = 'destination-out';
+  g.beginPath();
+  for (let x = 0; x <= 40; x += 8)
+    for (const y of [0, 48]) {
+      g.moveTo(x + 2.6, y);
+      g.arc(x, y, 2.6, 0, Math.PI * 2);
+    }
+  for (let y = 8; y < 48; y += 8)
+    for (const x of [0, 40]) {
+      g.moveTo(x + 2.6, y);
+      g.arc(x, y, 2.6, 0, Math.PI * 2);
+    }
+  g.fill();
+  g.globalCompositeOperation = 'source-over';
+  g.fillStyle = look === 'pale' ? kind.tint : kind.color;
+  g.fillRect(6, 6, 28, 36);
+  g.translate(10, 14);
+  g.scale(20 / 24, 20 / 24);
+  g.lineWidth = 2.3;
+  g.lineCap = 'round';
+  g.lineJoin = 'round';
+  g.strokeStyle = look === 'pale' ? kind.ink : '#fff';
+  g.stroke(new Path2D(CATEGORY_PATHS[category]));
+  return g.getImageData(0, 0, 80, 96);
+}
 
 function toGeoJSON(reports: MapReport[]): Parameters<GeoJSONSource['setData']>[0] {
   return {
@@ -48,7 +87,13 @@ function toGeoJSON(reports: MapReport[]): Parameters<GeoJSONSource['setData']>[0
       type: 'Feature',
       id: r.id,
       geometry: { type: 'Point', coordinates: [r.lon, r.lat] },
-      properties: { id: r.id, category: r.category, pending: r.status === 'pending' ? 1 : 0 },
+      properties: {
+        id: r.id,
+        category: r.category,
+        stamp: `${r.category}-${r.status === 'pending' ? 'pale' : 'plain'}`,
+        // Stuck on by hand: each a little crooked, always the same way.
+        turn: (r.id.charCodeAt(0) % 5) * 3 - 6,
+      },
     })),
   };
 }
@@ -125,34 +170,40 @@ export function ReportMap({
         m.on('load', () => {
           if (!m) return;
           thaiLabels(m);
+          for (const c of CATEGORY_IDS)
+            for (const look of ['plain', 'pale', 'on'] as const) {
+              const img = drawStamp(c, look);
+              if (img) m.addImage(`${c}-${look}`, img, { pixelRatio: 2 });
+            }
           m.addSource('reports', { type: 'geojson', data: { type: 'FeatureCollection', features: [] } });
           m.addLayer({
             id: 'reports-hit',
             type: 'circle',
             source: 'reports',
-            paint: { 'circle-radius': 18, 'circle-opacity': 0 },
+            paint: { 'circle-radius': 22, 'circle-opacity': 0 },
           });
           m.addLayer({
             id: 'reports',
-            type: 'circle',
+            type: 'symbol',
             source: 'reports',
-            paint: {
-              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 5, 15, 9],
-              'circle-color': ['case', ['==', ['get', 'pending'], 1], '#ffffff', colorExpr],
-              'circle-stroke-color': ['case', ['==', ['get', 'pending'], 1], colorExpr, '#ffffff'],
-              'circle-stroke-width': ['case', ['==', ['get', 'pending'], 1], 3, 2],
+            layout: {
+              'icon-image': ['get', 'stamp'],
+              'icon-rotate': ['get', 'turn'],
+              'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.5, 14, 1],
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
             },
           });
           m.addLayer({
             id: 'reports-selected',
-            type: 'circle',
+            type: 'symbol',
             source: 'reports',
             filter: ['==', ['get', 'id'], ''],
-            paint: {
-              'circle-radius': ['interpolate', ['linear'], ['zoom'], 10, 10, 15, 15],
-              'circle-color': 'rgba(0,0,0,0)',
-              'circle-stroke-color': '#1D1B18',
-              'circle-stroke-width': 3,
+            layout: {
+              'icon-image': ['concat', ['get', 'category'], '-on'],
+              'icon-size': ['interpolate', ['linear'], ['zoom'], 10, 0.9, 14, 1.35],
+              'icon-allow-overlap': true,
+              'icon-ignore-placement': true,
             },
           });
           m.on('click', (e) => {
@@ -233,7 +284,13 @@ export function ReportMap({
       return;
     }
     if (!marker.current) {
-      marker.current = new ml.Marker({ color: '#0F5C55', draggable: true }).setLngLat([draft.lon, draft.lat]).addTo(m);
+      const pin = new Image(60, 76);
+      pin.src = PIN_SRC;
+      pin.alt = 'จุดที่จะแจ้ง';
+      pin.draggable = false; // the map drags it, not the browser
+      marker.current = new ml.Marker({ element: pin, anchor: 'bottom', offset: [0, 3], draggable: true })
+        .setLngLat([draft.lon, draft.lat])
+        .addTo(m);
       marker.current.on('dragend', () => {
         const p = marker.current?.getLngLat();
         if (p) cb.current.onPick(p.lng, p.lat);
@@ -248,7 +305,7 @@ export function ReportMap({
 
   return (
     <div className="absolute inset-0">
-      <section ref={box} className="h-full w-full" aria-label="แผนที่กรุงเทพฯ แตะเพื่อปักหมุดจุดที่พบ หรือแตะวงกลมเพื่อดูรายงาน" />
+      <section ref={box} className="h-full w-full" aria-label="แผนที่กรุงเทพฯ แตะเพื่อปักหมุดจุดที่พบ หรือแตะแสตมป์เพื่อเปิดอ่าน" />
       {!ready && !failed && (
         <div className="absolute inset-0 flex items-center justify-center bg-[#EBE7DF] text-ink-2">กำลังโหลดแผนที่…</div>
       )}

@@ -49,7 +49,7 @@ export function ProbeCard({
   return (
     <aside
       aria-label="จุดที่เลือก"
-      className="pointer-events-auto absolute right-3 bottom-3 left-[68px] z-10 rounded-[18px] border border-white/16 bg-[rgba(14,31,29,0.88)] p-3 text-[#F2F6F4] text-[13px] backdrop-blur-[16px] md:top-[132px] md:right-6 lg:top-24 md:bottom-auto md:left-auto md:w-[280px] md:p-4 md:text-[14px]"
+      className="jlp-in pointer-events-auto absolute right-3 bottom-3 left-[68px] z-10 rounded-[18px] border border-white/16 bg-[rgba(14,31,29,0.88)] p-3 text-[#F2F6F4] text-[13px] backdrop-blur-[16px] md:top-[132px] md:right-6 lg:top-24 md:bottom-auto md:left-auto md:w-[280px] md:p-4 md:text-[14px]"
     >
       <div className="flex items-start justify-between gap-2">
         <div>

@@ -2,13 +2,14 @@
  * Words, colours and limits for risk reports (N1), shared by the map, the forms and the server.
  * The values themselves are the database enums in packages/db/src/schema.ts.
  */
+/** `color`: the stamp; `tint`: the envelope's paper; `ink`: the postmark on that paper. */
 export const CATEGORIES = {
-  flood_repeat: { label: 'น้ำท่วมขังซ้ำ', short: 'น้ำท่วมขัง', color: '#1F6FB2' },
-  drain_blocked: { label: 'ท่อระบายน้ำอุดตัน', short: 'ท่ออุดตัน', color: '#0E7C86' },
-  road_damage: { label: 'ถนนทรุด หรือหลุมบ่อ', short: 'ถนนทรุด', color: '#A15C1C' },
-  low_wire: { label: 'สายไฟห้อยต่ำ หรือเสาเอียง', short: 'สายไฟ', color: '#C2410C' },
-  dark_spot: { label: 'จุดมืด ไม่มีไฟส่องทาง', short: 'จุดมืด', color: '#5B4B8A' },
-  other: { label: 'อื่นๆ', short: 'อื่นๆ', color: '#5F5A52' },
+  flood_repeat: { label: 'น้ำท่วมขังซ้ำ', short: 'น้ำท่วมขัง', color: '#1F6FB2', tint: '#D5E5F3', ink: '#1A4F7D' },
+  drain_blocked: { label: 'ท่อระบายน้ำอุดตัน', short: 'ท่ออุดตัน', color: '#0E7C86', tint: '#CDE6E6', ink: '#0B5960' },
+  road_damage: { label: 'ถนนทรุด หรือหลุมบ่อ', short: 'ถนนทรุด', color: '#A15C1C', tint: '#EBD7BC', ink: '#70400F' },
+  low_wire: { label: 'สายไฟห้อยต่ำ หรือเสาเอียง', short: 'สายไฟ', color: '#C2410C', tint: '#F8D9C7', ink: '#8A2E08' },
+  dark_spot: { label: 'จุดมืด ไม่มีไฟส่องทาง', short: 'จุดมืด', color: '#5B4B8A', tint: '#DED8EE', ink: '#463A6B' },
+  other: { label: 'อื่นๆ', short: 'อื่นๆ', color: '#5F5A52', tint: '#E0D9CC', ink: '#4A463F' },
 } as const;
 export type Category = keyof typeof CATEGORIES;
 export const CATEGORY_IDS = Object.keys(CATEGORIES) as Category[];
@@ -21,6 +22,7 @@ export const STATUSES = {
   resolved: { label: 'แก้ไขแล้ว', tone: 'bg-[#D8EFEC] text-[#155A52]' },
   rejected: { label: 'ไม่พบปัญหา', tone: 'bg-[#ECE4D6] text-[#5F5A52]' },
   spam: { label: 'แจ้งเท็จ', tone: 'bg-[#FCEBE4] text-[#9A2B16]' },
+  merged: { label: 'รวมกับรายงานเดิม', tone: 'bg-[#E3ECF7] text-[#1F4F86]' },
 } as const;
 export type Status = keyof typeof STATUSES;
 export const STATUS_IDS = Object.keys(STATUSES) as Status[];
@@ -49,6 +51,14 @@ export const PHOTO_MAX_BYTES = 5 * 1024 * 1024;
 
 export const isModerator = (role: string) => role === 'moderator' || role === 'admin';
 
+/** The kinds of report this moderator is limited to, or null for all of them. */
+export const reviewScope = (me: { role: string; reviewCategories: string[] | null }): Category[] | null =>
+  me.role === 'moderator' && me.reviewCategories?.length
+    ? CATEGORY_IDS.filter((c) => me.reviewCategories?.includes(c))
+    : null;
+export const canReview = (me: { role: string; reviewCategories: string[] | null }, category: Category) =>
+  isModerator(me.role) && (reviewScope(me)?.includes(category) ?? true);
+
 export const thaiDateTime = (d: Date) =>
   d.toLocaleString('th-TH', { dateStyle: 'medium', timeStyle: 'short', timeZone: 'Asia/Bangkok' });
 
@@ -73,5 +83,9 @@ export const SUSPEND_DAYS = 30;
 /** This many reports within the window flags the account as unusual on the overview. */
 export const BURST_REPORTS = 5;
 export const BURST_MINUTES = 60;
+/** A report waiting this long for the reporter's answer can be closed. */
+export const INFO_DAYS = 7;
+/** Reports of the same kind this close may be the same thing: offered for merging. */
+export const MERGE_RADIUS_M = 150;
 /** Kinds that can hurt someone soon: always marked urgent in the queue. */
 export const URGENT_CATEGORIES: Category[] = ['low_wire'];

@@ -3,6 +3,7 @@
  * - the real events of /history, from events.ts (re-running brings them up to date);
  * - the first news (added by slug, so re-running adds only new ones): the team's own project updates,
  *   and stories about real events, each checked against the sources linked at its end.
+ * - the agencies reports are forwarded to (added by name; edit them at /admin/forward?tab=agencies).
  * The markup in news text is described in apps/web/app/_lib/article.ts.
  */
 import { inArray } from 'drizzle-orm';
@@ -10,7 +11,7 @@ import { drizzle } from 'drizzle-orm/postgres-js';
 import postgres from 'postgres';
 import { databaseUrl } from './env';
 import { EVENTS } from './events';
-import { hazardEvents, news } from './schema';
+import { agencies, hazardEvents, news } from './schema';
 
 type NewNews = typeof news.$inferInsert;
 
@@ -209,6 +210,13 @@ const STORIES: NewNews[] = [
   },
 ];
 
+const AGENCIES: (typeof agencies.$inferInsert)[] = [
+  { name: 'สำนักการระบายน้ำ กทม.', contact: 'Traffy Fondue หรือโทร 1555', categories: ['flood_repeat', 'drain_blocked'] },
+  { name: 'สำนักการโยธา กทม.', contact: 'Traffy Fondue หรือโทร 1555', categories: ['road_damage', 'dark_spot'] },
+  { name: 'การไฟฟ้านครหลวง', contact: 'โทร 1130', categories: ['low_wire'] },
+  { name: 'ศูนย์รับเรื่องราวร้องทุกข์ กทม.', contact: 'โทร 1555', categories: ['other'] },
+];
+
 const client = postgres(databaseUrl(), { max: 1 });
 const db = drizzle(client);
 try {
@@ -242,6 +250,7 @@ try {
       .onConflictDoUpdate({ target: hazardEvents.slug, set: row });
   }
   console.log(`hazard_events: ${EVENTS.length} events up to date`);
+  await db.insert(agencies).values(AGENCIES).onConflictDoNothing({ target: agencies.name });
   const added = await db
     .insert(news)
     .values([...NEWS, ...STORIES])

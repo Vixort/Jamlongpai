@@ -1,24 +1,22 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
 import { LogoMark } from '../_components/site/Logo';
+import { requireRole } from '../_lib/admin/access';
 import { tabCounts } from '../_lib/admin/queries';
-import { requireUser } from '../_lib/auth/session';
-import { isModerator } from '../_lib/reports/labels';
+import { reviewScope } from '../_lib/reports/labels';
+import { isStaff, ROLES } from '../_lib/roles';
 import { AdminNav } from './AdminNav';
 
 export const metadata: Metadata = { title: 'ผู้ดูแลระบบ · จำลองภัย', robots: { index: false } };
 
-const ROLE: Record<string, string> = { moderator: 'ผู้ตรวจรายงาน', admin: 'ผู้ดูแลระบบ' };
-
 /**
  * The team's tool (docs/admin-plan.md): a dark side bar so it never looks like the public site.
- * Moderators and admins only; everyone else gets a plain 404, so the pages don't advertise themselves.
+ * Staff only; everyone else gets a plain 404, so the pages don't advertise themselves. Each page
+ * checks its own role as well, because a layout doesn't run again on every navigation.
  */
 export default async function AdminLayout({ children }: { children: React.ReactNode }) {
-  const me = await requireUser('/admin');
-  if (!isModerator(me.role)) notFound();
-  const counts = await tabCounts();
+  const me = await requireRole('/admin', isStaff);
+  const counts = await tabCounts(reviewScope(me));
 
   return (
     <div className="flex min-h-dvh flex-col bg-paper md:flex-row">
@@ -30,7 +28,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             <span className="text-[#B8AE9D] text-[12.5px]">ผู้ดูแลระบบ</span>
           </div>
         </div>
-        <AdminNav pending={counts.pending} />
+        <AdminNav role={me.role} counts={{ pending: counts.pending, waiting: counts.verified }} />
         <div className="mt-auto hidden flex-col gap-2.5 rounded-[12px] bg-[#2B2824] p-3 md:flex">
           <div className="flex items-center gap-2.5">
             <span className="flex size-8 flex-none items-center justify-center rounded-full bg-accent font-bold text-ink uppercase">
@@ -38,7 +36,7 @@ export default async function AdminLayout({ children }: { children: React.ReactN
             </span>
             <div className="flex min-w-0 flex-col">
               <span className="truncate font-semibold text-[14px] text-surface">@{me.username}</span>
-              <span className="text-[#B8AE9D] text-[12.5px]">{ROLE[me.role]}</span>
+              <span className="text-[#B8AE9D] text-[12.5px]">{ROLES[me.role].label}</span>
             </div>
           </div>
           <Link href="/menu" className="text-[#E4DCCD] text-[13.5px]">

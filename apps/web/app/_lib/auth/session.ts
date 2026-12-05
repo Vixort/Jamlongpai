@@ -20,7 +20,9 @@ export interface CurrentUser {
   username: string;
   email: string;
   displayName: string | null;
-  role: 'user' | 'moderator' | 'admin' | 'agency';
+  role: 'user' | 'moderator' | 'admin' | 'agency' | 'editor';
+  /** The report kinds a moderator is limited to; null = all. */
+  reviewCategories: string[] | null;
   createdAt: Date;
   sessionId: string;
 }
@@ -67,6 +69,7 @@ export const getCurrentUser = cache(async (): Promise<CurrentUser | null> => {
       email: users.email,
       displayName: users.displayName,
       role: users.role,
+      reviewCategories: users.reviewCategories,
       createdAt: users.createdAt,
       expiresAt: sessions.expiresAt,
     })

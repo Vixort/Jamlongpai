@@ -1,7 +1,8 @@
 // Client-only: used inside client forms (no 'use client' here, so it can take callback props).
 import { useEffect, useId, useState } from 'react';
-import { CATEGORIES, CATEGORY_IDS, DETAIL_MAX, PHOTO_MAX_BYTES } from '../../_lib/reports/labels';
-import { CategoryIcon, nowBangkok } from './bits';
+import { CATEGORY_IDS, type Category, DETAIL_MAX, PHOTO_MAX_BYTES } from '../../_lib/reports/labels';
+import { nowBangkok } from './bits';
+import { NamedStamp, stampBtn, stampGrid, TapedPhoto } from './letter';
 
 /**
  * Shrinks a photo in the browser before it is sent: at most 1600 px, re-drawn on a canvas, which also
@@ -30,32 +31,40 @@ const DEPTHS = [
   { cm: 80, label: 'เอว', hint: '~80 ซม.' },
 ];
 
-const legend = 'mb-2 font-semibold text-[15px] text-ink';
+const legend = 'mb-3 font-semibold text-ink';
 const err = 'font-medium text-[14px] text-alert';
 const chip =
-  'flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border px-3.5 text-[14px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-primary';
+  'flex min-h-11 cursor-pointer items-center gap-1.5 rounded-full border px-4 text-[15px] has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-primary';
 const chipOn = 'border-ink bg-ink text-white';
-const chipOff = 'border-line bg-white text-ink hover:border-ink-2';
+const chipOff = 'border-[#B8AB96] bg-white text-ink hover:border-ink-2';
+
+/** After the server said no: bring the first message into view, since the letter is longer than the screen. */
+export function showFirstError(form: HTMLElement | null) {
+  form?.querySelector('[data-error], [role="alert"]')?.scrollIntoView({ block: 'center' });
+}
 
 /**
  * The fields of a risk report, shared by "new report" and "edit report". Text fields are uncontrolled
- * (the parent reads them with FormData); the photo is shrunk here and handed up with `onPhoto`.
+ * (the parent reads them with FormData); the photo is shrunk here and handed up with `onPhoto`. The parent keeps the category, for the letter's stamp.
  */
 export function ReportFields({
+  category,
+  onCategory,
   defaults,
   errors = {},
   photo,
   onPhoto,
   existingPhotoUrl,
 }: {
-  defaults: { category?: string; detail?: string; depth?: string; observedAt?: string };
+  category: Category | null;
+  onCategory: (c: Category) => void;
+  defaults: { detail?: string; depth?: string; observedAt?: string };
   errors?: Partial<Record<string, string>>;
   photo: File | null;
   onPhoto: (f: File | null) => void;
   existingPhotoUrl?: string | null;
 }) {
   const id = useId();
-  const [category, setCategory] = useState<string>(defaults.category ?? '');
   const [depth, setDepth] = useState<string>(defaults.depth ?? '');
   // A new report starts at "now"; an edit (or a form sent back with a time) shows the time it has.
   const [pickTime, setPickTime] = useState(Boolean(defaults.observedAt));
@@ -99,42 +108,32 @@ export function ReportFields({
 
   return (
     <div className="flex flex-col gap-6">
-      <fieldset aria-describedby={errors.category ? `${id}-cat-err` : undefined}>
-        <legend className={legend}>เจออะไร</legend>
-        <div className="grid grid-cols-3 gap-2">
-          {CATEGORY_IDS.map((c) => {
-            const on = category === c;
-            return (
-              <label
-                key={c}
-                className={`flex min-h-[72px] cursor-pointer flex-col justify-between gap-1.5 rounded-[14px] p-2.5 font-semibold text-[14px] leading-snug has-[:focus-visible]:outline-2 has-[:focus-visible]:outline-primary ${
-                  on ? 'border-2' : 'border border-line bg-white hover:border-ink-2'
-                }`}
-                style={on ? { borderColor: CATEGORIES[c].color, background: `${CATEGORIES[c].color}14` } : undefined}
-              >
-                <input
-                  type="radio"
-                  name="category"
-                  value={c}
-                  checked={on}
-                  onChange={() => setCategory(c)}
-                  className="sr-only"
-                />
-                <CategoryIcon category={c} />
-                {CATEGORIES[c].short}
-              </label>
-            );
-          })}
+      <fieldset className="min-w-0" aria-describedby={errors.category ? `${id}-cat-err` : undefined}>
+        <legend className={legend}>เจออะไร เลือกแสตมป์หนึ่งดวง</legend>
+        <div className={`${stampGrid} max-w-[420px]`}>
+          {CATEGORY_IDS.map((c) => (
+            <label key={c} className={stampBtn(category === c)}>
+              <input
+                type="radio"
+                name="category"
+                value={c}
+                checked={category === c}
+                onChange={() => onCategory(c)}
+                className="sr-only"
+              />
+              <NamedStamp category={c} />
+            </label>
+          ))}
         </div>
         {errors.category && (
-          <p id={`${id}-cat-err`} className={`${err} mt-2`}>
+          <p data-error id={`${id}-cat-err`} className={`${err} mt-2`}>
             {errors.category}
           </p>
         )}
       </fieldset>
 
       {category === 'flood_repeat' && (
-        <fieldset>
+        <fieldset className="min-w-0">
           <legend className={legend}>
             น้ำลึกแค่ไหน <span className="font-normal text-ink-2">ไม่บังคับ · แตะอีกครั้งเพื่อยกเลิก</span>
           </legend>
@@ -157,38 +156,42 @@ export function ReportFields({
             })}
           </div>
           {customDepth && <p className="mt-2 text-[14px] text-ink-2">ตอนนี้บันทึกไว้ {depth} ซม.</p>}
-          {errors.depth && <p className={`${err} mt-2`}>{errors.depth}</p>}
+          {errors.depth && (
+            <p data-error className={`${err} mt-2`}>
+              {errors.depth}
+            </p>
+          )}
         </fieldset>
       )}
 
       <div className="flex flex-col gap-1.5">
-        <label htmlFor={`${id}-detail`} className="font-semibold text-[15px] text-ink">
+        <label htmlFor={`${id}-detail`} className="font-semibold text-ink">
           เล่าสั้นๆ
         </label>
         <textarea
           id={`${id}-detail`}
           name="detail"
-          rows={3}
+          rows={4}
           maxLength={DETAIL_MAX}
           defaultValue={defaults.detail}
           placeholder="เช่น ฝนตกครึ่งชั่วโมง น้ำขังเต็มปากซอย รถเก๋งผ่านไม่ได้"
           aria-invalid={errors.detail ? true : undefined}
           aria-describedby={`${id}-detail-hint${errors.detail ? ` ${id}-detail-err` : ''}`}
-          className={`w-full resize-y rounded-[12px] border bg-white px-3.5 py-3 text-[16px] text-ink leading-relaxed outline-none focus-visible:border-primary ${
-            errors.detail ? 'border-alert' : 'border-line'
+          className={`jlp-lined block w-full resize-y px-1 font-hand text-[18px] text-ink leading-10 placeholder:text-ink-2 focus-visible:outline-2 focus-visible:outline-primary ${
+            errors.detail ? 'outline-2 outline-alert' : 'outline-none'
           }`}
         />
-        <p id={`${id}-detail-hint`} className="text-[13px] text-ink-2">
+        <p id={`${id}-detail-hint`} className="text-[14px] text-ink-2">
           อย่าใส่ชื่อ เบอร์โทร หรือทะเบียนรถของคนอื่น
         </p>
         {errors.detail && (
-          <p id={`${id}-detail-err`} className={err}>
+          <p data-error id={`${id}-detail-err`} className={err}>
             {errors.detail}
           </p>
         )}
       </div>
 
-      <fieldset>
+      <fieldset className="min-w-0">
         <legend className={legend}>เจอเมื่อไหร่</legend>
         <div className="flex flex-wrap gap-2">
           <button
@@ -216,88 +219,67 @@ export function ReportFields({
             defaultValue={defaults.observedAt ?? nowBangkok()}
             max={nowBangkok()}
             aria-invalid={errors.observedAt ? true : undefined}
-            className={`mt-2 min-h-12 w-full rounded-[12px] border bg-white px-3.5 text-[16px] text-ink outline-none focus-visible:border-primary ${
+            className={`mt-2 min-h-12 w-full max-w-[320px] rounded-md border bg-white px-3.5 text-[16px] text-ink outline-none focus-visible:border-primary ${
               errors.observedAt ? 'border-alert' : 'border-line'
             }`}
           />
         ) : (
           <input type="hidden" name="observedAt" value={nowBangkok()} />
         )}
-        {errors.observedAt && <p className={`${err} mt-2`}>{errors.observedAt}</p>}
+        {errors.observedAt && (
+          <p data-error className={`${err} mt-2`}>
+            {errors.observedAt}
+          </p>
+        )}
       </fieldset>
 
-      <div className="flex flex-col gap-2">
-        <div className="flex items-center gap-3.5 rounded-[14px] border-[#C9BFAE] border-[1.5px] border-dashed bg-white p-3">
-          {shownPhoto ? (
-            // biome-ignore lint/performance/noImgElement: a local preview (blob URL) or a private photo, not for next/image
-            <img src={shownPhoto} alt="รูปที่จะแนบ" className="size-14 flex-none rounded-[10px] object-cover" />
-          ) : (
-            <span
-              aria-hidden="true"
-              className="flex size-14 flex-none items-center justify-center rounded-[10px] bg-paper"
+      <fieldset className="flex min-w-0 flex-col gap-2">
+        <legend className={legend}>
+          รูปถ่าย <span className="font-normal text-ink-2">ไม่บังคับ</span>
+        </legend>
+        <div className="flex flex-wrap items-center gap-x-7 gap-y-5">
+          {shownPhoto && <TapedPhoto src={shownPhoto} alt="รูปที่จะแนบ" />}
+          <label className="relative flex min-h-[108px] min-w-[170px] flex-[0_1_220px] cursor-pointer items-center justify-center rounded-md border-2 border-primary border-dashed p-3.5 text-center font-semibold text-primary hover:bg-primary-tint has-[:focus-visible]:outline-3 has-[:focus-visible]:outline-primary">
+            {busy ? 'กำลังย่อรูป…' : shownPhoto ? 'ถ่ายใหม่หรือเปลี่ยนรูป' : 'ถ่ายหรือเลือกรูป'}
+            <input
+              type="file"
+              accept="image/*"
+              className="sr-only"
+              onChange={(e) => {
+                void pick(e.target.files?.[0]);
+                e.target.value = '';
+              }}
+            />
+          </label>
+          {photo && (
+            <button
+              type="button"
+              onClick={() => onPhoto(null)}
+              className="min-h-11 cursor-pointer font-semibold text-[15px] text-ink-body hover:text-ink"
             >
-              <svg
-                aria-hidden="true"
-                width="26"
-                height="26"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="#5A534A"
-                strokeWidth="2"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-              >
-                <path d="M4 8h3l2-3h6l2 3h3v11H4ZM12 16.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z" />
-              </svg>
-            </span>
+              เอารูปออก
+            </button>
           )}
-          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-            <div className="flex flex-wrap items-center gap-x-3">
-              <label className="cursor-pointer font-semibold text-[15px] text-primary has-[:focus-visible]:underline">
-                {busy ? 'กำลังย่อรูป…' : shownPhoto ? 'เปลี่ยนรูป' : 'ถ่ายหรือเลือกรูป'}
-                <input
-                  type="file"
-                  accept="image/*"
-                  className="sr-only"
-                  onChange={(e) => {
-                    void pick(e.target.files?.[0]);
-                    e.target.value = '';
-                  }}
-                />
-              </label>
-              {photo && (
-                <button
-                  type="button"
-                  onClick={() => onPhoto(null)}
-                  className="cursor-pointer font-semibold text-[15px] text-ink-2 hover:text-ink"
-                >
-                  เอาออก
-                </button>
-              )}
-              {existingPhotoUrl && !photo && (
-                <label className="flex cursor-pointer items-center gap-1.5 text-[14px] text-ink-2">
-                  <input
-                    type="checkbox"
-                    name="removePhoto"
-                    checked={removeOld}
-                    onChange={(e) => setRemoveOld(e.target.checked)}
-                    className="size-4"
-                  />
-                  ลบรูปเดิม
-                </label>
-              )}
-            </div>
-            <p className="text-[13px] text-ink-2 leading-snug">
-              ไม่บังคับ · เราลบพิกัดในรูปออก และให้เห็นเฉพาะทีมผู้ตรวจ ระวังอย่าให้เห็นหน้าคนหรือทะเบียนรถชัดๆ
-            </p>
-          </div>
+          {existingPhotoUrl && !photo && (
+            <label className="flex min-h-11 cursor-pointer items-center gap-2 text-[15px] text-ink-body">
+              <input
+                type="checkbox"
+                name="removePhoto"
+                checked={removeOld}
+                onChange={(e) => setRemoveOld(e.target.checked)}
+                className="size-4"
+              />
+              ลบรูปเดิม
+            </label>
+          )}
         </div>
+        <p className="text-[14px] text-ink-2">เห็นเฉพาะทีมผู้ตรวจ เราลบพิกัดในรูปออกให้ ระวังอย่าให้เห็นหน้าคนหรือทะเบียนรถชัดๆ</p>
         {photoError && (
           <p role="alert" className={err}>
             {photoError}
           </p>
         )}
-      </div>
+      </fieldset>
     </div>
   );
 }

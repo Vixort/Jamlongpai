@@ -1,10 +1,23 @@
 import 'server-only';
-import { auditLog, getDb, news, reportConfirms, reportReviews, riskReports, users } from '@jamlongpai/db';
+import {
+  agencies,
+  auditLog,
+  getDb,
+  news,
+  reportConfirms,
+  reportForwards,
+  reportReviews,
+  riskReports,
+  users,
+} from '@jamlongpai/db';
 import { aliasedTable, and, asc, count, desc, eq, gt, inArray, isNotNull, isNull, lt, min, ne, sql } from 'drizzle-orm';
 import {
   BURST_MINUTES,
   BURST_REPORTS,
   type Category,
+  INFO_DAYS,
+  MERGE_RADIUS_M,
+  OPEN_STATUSES,
   type Status,
   TRUSTED_ACCOUNT_DAYS,
   URGENT_CATEGORIES,
@@ -13,6 +26,12 @@ import { type TrustInput, trustLevel } from './trust';
 
 const DAY = 24 * 60 * 60 * 1000;
 const NEARBY_M = 150;
+/** Photos whose 64-bit looks differ by at most this many bits are probably the same picture. */
+const SAME_PHOTO_BITS = 5;
+
+/** Which report kinds the viewer may check; null = all (see `reviewScope`). */
+export type Scope = Category[] | null;
+const inScope = (scope: Scope) => (scope ? inArray(riskReports.category, scope) : undefined);
 
 /* ---------------- Queue ---------------- */
 
@@ -21,7 +40,7 @@ export const TABS = {
   needs_info: { label: 'รอข้อมูลเพิ่ม', statuses: ['needs_info'] },
   verified: { label: 'ยืนยันแล้ว', statuses: ['verified'] },
   forwarded: { label: 'ส่งต่อแล้ว', statuses: ['forwarded'] },
-  closed: { label: 'ปิดแล้ว', statuses: ['resolved', 'rejected', 'spam'] },
+  closed: { label: 'ปิดแล้ว', statuses: ['resolved', 'rejected', 'spam', 'merged'] },
 } as const satisfies Record<string, { label: string; statuses: Status[] }>;
 export type Tab = keyof typeof TABS;
 export const TAB_IDS = Object.keys(TABS) as Tab[];
@@ -45,6 +64,8 @@ const reportCols = {
   updatedAt: riskReports.updatedAt,
   geom: riskReports.geom,
   photo: riskReports.photo,
+  photoHash: riskReports.photoHash,
+  mergedInto: riskReports.mergedInto,
   confirmCount: riskReports.confirmCount,
   moderatorNote: riskReports.moderatorNote,
   internalNote: riskReports.internalNote,
@@ -129,7 +150,7 @@ async function withTrust<
   });
 }
 
-export async function reviewQueue(tab: Tab, sort: Sort) {
+export async function reviewQueue(tab: Tab, sort: Sort, scope: Scope) {
   const statuses = [...TABS[tab].statuses];
   const urgent = sql`case when ${riskReports.category} in (${sql.join(
     URGENT_CATEGORIES.map((c) => sql`${c}`),
@@ -145,23 +166,23 @@ export async function reviewQueue(tab: Tab, sort: Sort) {
     .select(reportCols)
     .from(riskReports)
     .innerJoin(users, eq(users.id, riskReports.userId))
-    .where(inArray(riskReports.status, statuses))
+    .where(and(inArray(riskReports.status, statuses), inScope(scope)))
     .orderBy(...order)
     .limit(100);
   return withTrust(rows);
 }
 
 /** One report with everything the review page shows. */
-export async function reviewDetail(id: string) {
+export async function reviewDetail(id: string, scope: Scope) {
   const db = getDb();
   const [row] = await db
     .select(reportCols)
     .from(riskReports)
     .innerJoin(users, eq(users.id, riskReports.userId))
-    .where(eq(riskReports.id, id));
+    .where(and(eq(riskReports.id, id), inScope(scope)));
   if (!row) return null;
   const reviewer = aliasedTable(users, 'reviewer');
-  const [[withT], reviews, nearby] = await Promise.all([
+  const [[withT], reviews, nearby, samePhoto, twins, forwards] = await Promise.all([
     withTrust([row]),
     db
       .select({
@@ -186,11 +207,30 @@ export async function reviewDetail(id: string) {
         ),
       )
       .limit(50),
+    row.photoHash
+      ? db
+          .select({ id: riskReports.id, category: riskReports.category, status: riskReports.status })
+          .from(riskReports)
+          .where(
+            and(
+              ne(riskReports.id, id),
+              inScope(scope),
+              isNotNull(riskReports.photoHash),
+              sql`bit_count(${riskReports.photoHash}::bit(64) # ${row.photoHash}::bit(64)) <= ${SAME_PHOTO_BITS}`,
+            ),
+          )
+          .limit(5)
+      : [],
+    mergeCandidates(row),
+    forwardsOf(id),
   ]);
   if (!withT) return null;
   return {
     ...withT,
     reviews,
+    samePhoto,
+    twins,
+    forwards,
     nearby: nearby.map((n) => ({
       lon: n.geom.x,
       lat: n.geom.y,
@@ -199,10 +239,52 @@ export async function reviewDetail(id: string) {
   };
 }
 
-export async function tabCounts(): Promise<Record<Tab, number>> {
+function forwardsOf(reportId: string) {
+  return getDb()
+    .select({
+      id: reportForwards.id,
+      agency: agencies.name,
+      channel: reportForwards.channel,
+      reference: reportForwards.reference,
+      createdAt: reportForwards.createdAt,
+      by: users.username,
+    })
+    .from(reportForwards)
+    .innerJoin(agencies, eq(agencies.id, reportForwards.agencyId))
+    .leftJoin(users, eq(users.id, reportForwards.sentBy))
+    .where(eq(reportForwards.reportId, reportId))
+    .orderBy(desc(reportForwards.createdAt));
+}
+
+/** Open reports of the same kind close by, nearest first: maybe the same thing. */
+export async function mergeCandidates(r: { id: string; category: Category; geom: { x: number; y: number } }) {
+  const pt = sql`ST_SetSRID(ST_MakePoint(${r.geom.x}, ${r.geom.y}), 4326)::geography`;
+  const distance = sql<number>`round(ST_Distance(${riskReports.geom}::geography, ${pt}))::int`;
+  return getDb()
+    .select({ ...reportCols, distanceM: distance })
+    .from(riskReports)
+    .innerJoin(users, eq(users.id, riskReports.userId))
+    .where(
+      and(
+        ne(riskReports.id, r.id),
+        eq(riskReports.category, r.category),
+        inArray(riskReports.status, OPEN_STATUSES),
+        sql`ST_DWithin(${riskReports.geom}::geography, ${pt}, ${MERGE_RADIUS_M})`,
+      ),
+    )
+    .orderBy(distance)
+    .limit(10);
+}
+
+/** Reports whose reporter hasn't answered a moderator's question in time. */
+export const staleInfo = () =>
+  and(eq(riskReports.status, 'needs_info'), lt(riskReports.reviewedAt, new Date(Date.now() - INFO_DAYS * DAY)));
+
+export async function tabCounts(scope: Scope): Promise<Record<Tab, number>> {
   const rows = await getDb()
     .select({ status: riskReports.status, n: count() })
     .from(riskReports)
+    .where(inScope(scope))
     .groupBy(riskReports.status);
   const by = new Map(rows.map((r) => [r.status, r.n]));
   return Object.fromEntries(
@@ -212,51 +294,56 @@ export async function tabCounts(): Promise<Record<Tab, number>> {
 
 /* ---------------- Overview ---------------- */
 
-export async function overview() {
+export async function overview(scope: Scope, logOf: string | null) {
   const db = getDb();
   const now = new Date();
-  const [counts, [oldest], verifiedByCat, [drafts], [scheduled], urgent, burst, noCredit, log] = await Promise.all([
-    tabCounts(),
-    db
-      .select({ at: min(riskReports.createdAt) })
-      .from(riskReports)
-      .where(eq(riskReports.status, 'pending')),
-    db
-      .select({ category: riskReports.category, n: count() })
-      .from(riskReports)
-      .where(eq(riskReports.status, 'verified'))
-      .groupBy(riskReports.category),
-    db.select({ n: count() }).from(news).where(eq(news.status, 'draft')),
-    db
-      .select({ n: count() })
-      .from(news)
-      .where(and(eq(news.status, 'published'), gt(news.publishedAt, now))),
-    db
-      .select({
-        id: riskReports.id,
-        category: riskReports.category,
-        detail: riskReports.detail,
-        createdAt: riskReports.createdAt,
-        confirmCount: riskReports.confirmCount,
-      })
-      .from(riskReports)
-      .where(and(eq(riskReports.status, 'pending'), inArray(riskReports.category, URGENT_CATEGORIES)))
-      .orderBy(desc(riskReports.confirmCount), asc(riskReports.createdAt))
-      .limit(3),
-    db
-      .select({ userId: riskReports.userId, username: users.username, userCreatedAt: users.createdAt, n: count() })
-      .from(riskReports)
-      .innerJoin(users, eq(users.id, riskReports.userId))
-      .where(gt(riskReports.createdAt, new Date(now.getTime() - BURST_MINUTES * 60 * 1000)))
-      .groupBy(riskReports.userId, users.username, users.createdAt)
-      .having(sql`count(*) >= ${BURST_REPORTS}`),
-    db
-      .select({ slug: news.slug, title: news.title })
-      .from(news)
-      .where(and(eq(news.status, 'draft'), isNotNull(news.coverUrl), isNull(news.coverCredit)))
-      .limit(3),
-    recentAudit(8),
-  ]);
+  const [counts, [oldest], verifiedByCat, [drafts], [scheduled], urgent, burst, noCredit, log, [stale]] =
+    await Promise.all([
+      tabCounts(scope),
+      db
+        .select({ at: min(riskReports.createdAt) })
+        .from(riskReports)
+        .where(and(eq(riskReports.status, 'pending'), inScope(scope))),
+      db
+        .select({ category: riskReports.category, n: count() })
+        .from(riskReports)
+        .where(and(eq(riskReports.status, 'verified'), inScope(scope)))
+        .groupBy(riskReports.category),
+      db.select({ n: count() }).from(news).where(eq(news.status, 'draft')),
+      db
+        .select({ n: count() })
+        .from(news)
+        .where(and(eq(news.status, 'published'), gt(news.publishedAt, now))),
+      db
+        .select({
+          id: riskReports.id,
+          category: riskReports.category,
+          detail: riskReports.detail,
+          createdAt: riskReports.createdAt,
+          confirmCount: riskReports.confirmCount,
+        })
+        .from(riskReports)
+        .where(and(eq(riskReports.status, 'pending'), inArray(riskReports.category, URGENT_CATEGORIES), inScope(scope)))
+        .orderBy(desc(riskReports.confirmCount), asc(riskReports.createdAt))
+        .limit(3),
+      db
+        .select({ userId: riskReports.userId, username: users.username, userCreatedAt: users.createdAt, n: count() })
+        .from(riskReports)
+        .innerJoin(users, eq(users.id, riskReports.userId))
+        .where(and(gt(riskReports.createdAt, new Date(now.getTime() - BURST_MINUTES * 60 * 1000)), inScope(scope)))
+        .groupBy(riskReports.userId, users.username, users.createdAt)
+        .having(sql`count(*) >= ${BURST_REPORTS}`),
+      db
+        .select({ id: news.id, title: news.title })
+        .from(news)
+        .where(and(eq(news.status, 'draft'), isNotNull(news.coverUrl), isNull(news.coverCredit)))
+        .limit(3),
+      recentAudit(8, logOf),
+      db
+        .select({ n: count() })
+        .from(riskReports)
+        .where(and(staleInfo(), inScope(scope))),
+    ]);
   const [oldestPending] = await db
     .select({
       id: riskReports.id,
@@ -265,7 +352,7 @@ export async function overview() {
       createdAt: riskReports.createdAt,
     })
     .from(riskReports)
-    .where(eq(riskReports.status, 'pending'))
+    .where(and(eq(riskReports.status, 'pending'), inScope(scope)))
     .orderBy(asc(riskReports.createdAt))
     .limit(1);
   return {
@@ -279,10 +366,12 @@ export async function overview() {
     burst,
     noCredit,
     log,
+    stale: stale?.n ?? 0,
   };
 }
 
-export async function recentAudit(limit: number) {
+/** `only` = one kind of target (report, news, user…); moderators and editors see just their own area. */
+export async function recentAudit(limit: number, only: string | null) {
   return getDb()
     .select({
       id: auditLog.id,
@@ -295,6 +384,7 @@ export async function recentAudit(limit: number) {
     })
     .from(auditLog)
     .leftJoin(users, eq(users.id, auditLog.actorId))
+    .where(only ? eq(auditLog.targetType, only) : undefined)
     .orderBy(desc(auditLog.createdAt))
     .limit(limit);
 }

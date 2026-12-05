@@ -1,8 +1,13 @@
 import Link from 'next/link';
+import { redirect } from 'next/navigation';
 import type { ReactNode } from 'react';
 import { CategoryIcon } from '../_components/reports/bits';
+import { requireRole } from '../_lib/admin/access';
+import { closeStaleInfo } from '../_lib/admin/actions';
 import { overview, waited } from '../_lib/admin/queries';
-import { CATEGORIES } from '../_lib/reports/labels';
+import { CATEGORIES, INFO_DAYS, isModerator, reviewScope } from '../_lib/reports/labels';
+import { isAdmin, isEditor, isStaff } from '../_lib/roles';
+import { quietBtn } from './ui';
 
 export const dynamic = 'force-dynamic';
 
@@ -87,7 +92,10 @@ function Todo({
 const short = (s: string) => (s.length > 34 ? `${s.slice(0, 34)}…` : s);
 
 export default async function Page() {
-  const o = await overview();
+  const me = await requireRole('/admin', isStaff);
+  if (!isModerator(me.role)) redirect('/admin/news');
+  const writes = isEditor(me.role);
+  const o = await overview(reviewScope(me), isAdmin(me.role) ? null : 'report');
   const verifiedNote = o.verifiedByCat.length
     ? o.verifiedByCat.map((v) => `${CATEGORIES[v.category].short} ${v.n}`).join(' · ')
     : 'ยังไม่มี';
@@ -140,10 +148,10 @@ export default async function Page() {
         tone="bg-[#ECE4D6] text-[#5F5A52]"
       />
     )),
-    ...o.noCredit.map((n) => (
+    ...(writes ? o.noCredit : []).map((n) => (
       <Todo
-        key={`n-${n.slug}`}
-        href="/admin"
+        key={`n-${n.id}`}
+        href={`/admin/news/${n.id}`}
         icon={
           <svg
             aria-hidden="true"
@@ -195,17 +203,22 @@ export default async function Page() {
           value={o.counts.needs_info}
           note="ผู้แจ้งแก้แล้วจะกลับมารอตรวจ"
         />
-        <Stat
-          href="/admin/reports?tab=verified"
-          label="ยืนยันแล้ว รอส่งต่อหน่วยงาน"
-          value={o.counts.verified}
-          note={verifiedNote}
-        />
-        <Stat
-          label="ข่าวฉบับร่าง"
-          value={o.drafts}
-          note={o.scheduled ? `ตั้งเวลาเผยแพร่ ${o.scheduled} ข่าว` : 'จัดการข่าวได้ในระยะ A3'}
-        />
+        <Stat href="/admin/forward" label="ยืนยันแล้ว รอส่งต่อหน่วยงาน" value={o.counts.verified} note={verifiedNote} />
+        {writes ? (
+          <Stat
+            href="/admin/news?tab=draft"
+            label="ข่าวฉบับร่าง"
+            value={o.drafts}
+            note={o.scheduled ? `ตั้งเวลาเผยแพร่ ${o.scheduled} ข่าว` : 'ไม่มีข่าวที่ตั้งเวลาไว้'}
+          />
+        ) : (
+          <Stat
+            href="/admin/forward?tab=sent"
+            label="ส่งต่อแล้ว รอแก้ไข"
+            value={o.counts.forwarded}
+            note="บันทึกเมื่อหน่วยงานแก้เสร็จ"
+          />
+        )}
       </section>
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
@@ -216,6 +229,19 @@ export default async function Page() {
             </h2>
             <span className="text-[13.5px] text-ink-2">เรียงตามความเร่งด่วน</span>
           </div>
+          {o.stale > 0 && (
+            <form
+              action={closeStaleInfo}
+              className="my-2 flex flex-wrap items-center justify-between gap-3 rounded-[12px] bg-paper px-3.5 py-2.5"
+            >
+              <span className="text-[14px]">
+                {o.stale} รายงานรอข้อมูลเพิ่มเกิน {INFO_DAYS} วันแล้ว
+              </span>
+              <button type="submit" className={quietBtn}>
+                ปิดเรื่องและแจ้งผู้แจ้ง
+              </button>
+            </form>
+          )}
           {todos.length ? (
             <ul className="flex flex-col">{todos}</ul>
           ) : (
