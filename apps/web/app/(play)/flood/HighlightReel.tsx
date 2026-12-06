@@ -1,11 +1,11 @@
 'use client';
 
 import { useEffect, useRef, useState } from 'react';
-import type { Hl } from './_game/highlight';
-import type { ReelOpts } from './_game/reel';
+import type { Hl } from './_game/potg/pick';
+import type { Stage, StageOpts } from './_game/potg/scenes';
 import { sound } from './_game/sound';
 
-export type Freeze = NonNullable<ReelOpts['freeze']>;
+export type Freeze = NonNullable<StageOpts['freeze']>;
 
 /** The page's display font, for words drawn on a canvas. */
 export function displayFont() {
@@ -14,8 +14,9 @@ export function displayFont() {
 }
 
 /**
- * The 3D highlight on the big screen. three.js is only loaded here, after the round, so the game
- * itself stays light. Calls `onDone` at the end, or when the host skips it.
+ * The Play of the Game on the big screen: the winner in one of four ready-made 3D scenes. three.js
+ * is only loaded here, after the round, so the game itself stays light. Calls `onDone` at the end,
+ * or when the host skips it.
  */
 export function HighlightReel({ hl, freeze, onDone }: { hl: Hl; freeze?: Freeze; onDone: () => void }) {
   const box = useRef<HTMLDivElement>(null);
@@ -26,28 +27,26 @@ export function HighlightReel({ hl, freeze, onDone }: { hl: Hl; freeze?: Freeze;
   useEffect(() => {
     let raf = 0;
     let gone = false;
-    let reel: import('./_game/reel').Reel | null = null;
-    import('./_game/reel')
-      .then(({ Reel, REEL_SECONDS, FREEZE }) => {
+    let stage: Stage | null = null;
+    import('./_game/potg/scenes')
+      .then(({ makeStage }) => {
         if (gone || !box.current) return;
-        reel = new Reel(hl, { width: 1280, height: 720, font: displayFont(), freeze });
-        const cv = reel.canvas;
+        const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+        stage = makeStage(hl, { width: 1280, height: 720, font: displayFont(), freeze, calm });
+        const cv = stage.canvas;
         cv.className = 'h-full w-full object-cover';
         cv.setAttribute('role', 'img');
-        cv.setAttribute('aria-label', `ไฮไลต์: ${hl.name} โยนคุณยายขึ้นรถกู้ภัย`);
+        cv.setAttribute('aria-label', `ฉากเด็ดประจำเกม: ${hl.name} ช่วยคุณยายขึ้นรถกู้ภัย`);
         box.current.appendChild(cv);
-        const cues: [number, Parameters<typeof sound>[0]][] = [
-          [0.05, 'hit'],
-          [FREEZE + 1.15, 'throw'],
-          [5.5, 'save'],
-          [6.2, 'win'],
-        ];
+        const cues = [...stage.cues].sort((a, b) => a[0] - b[0]);
+        const end = stage.seconds;
         const start = performance.now();
         const frame = (now: number) => {
           const t = (now - start) / 1000;
-          reel?.draw(Math.min(t, REEL_SECONDS));
-          while (cues.length && t >= (cues[0] as [number, string])[0]) sound((cues.shift() as [number, 'win'])[1]);
-          if (t >= REEL_SECONDS) {
+          stage?.draw(Math.min(t, end));
+          while (cues.length && t >= (cues[0] as (typeof cues)[number])[0])
+            sound((cues.shift() as (typeof cues)[number])[1]);
+          if (t >= end) {
             done.current();
             return;
           }
@@ -62,8 +61,8 @@ export function HighlightReel({ hl, freeze, onDone }: { hl: Hl; freeze?: Freeze;
     return () => {
       gone = true;
       cancelAnimationFrame(raf);
-      reel?.canvas.remove();
-      reel?.dispose();
+      stage?.canvas.remove();
+      stage?.dispose();
     };
   }, [hl, freeze]);
 

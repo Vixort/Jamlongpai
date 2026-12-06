@@ -1,7 +1,35 @@
 import type { Sfx } from './sim';
 
 /** Each sound is a few notes: [frequency in Hz, start, length in seconds, wave]. */
-const NOTES: Record<Sfx | 'win' | 'tick' | 'go', [number, number, number, OscillatorType][]> = {
+const NOTES: Record<
+  Sfx | 'win' | 'tick' | 'go' | 'whoosh' | 'boom' | 'aura' | 'glass' | 'chain',
+  [number, number, number, OscillatorType][]
+> = {
+  // For the Play of the Game scenes.
+  whoosh: [
+    [160, 0, 0.22, 'sawtooth'],
+    [110, 0.08, 0.3, 'sawtooth'],
+  ],
+  boom: [
+    [80, 0, 0.45, 'square'],
+    [52, 0.04, 0.6, 'square'],
+  ],
+  aura: [
+    [220, 0, 0.5, 'sawtooth'],
+    [330, 0.18, 0.5, 'sawtooth'],
+    [440, 0.36, 0.7, 'sawtooth'],
+  ],
+  glass: [
+    [2300, 0, 0.06, 'square'],
+    [3100, 0.04, 0.05, 'square'],
+    [1800, 0.08, 0.08, 'square'],
+    [2700, 0.13, 0.12, 'square'],
+  ],
+  chain: [
+    [1250, 0, 0.05, 'square'],
+    [900, 0.07, 0.05, 'square'],
+    [1350, 0.14, 0.07, 'square'],
+  ],
   hit: [
     [180, 0, 0.08, 'square'],
     [90, 0.05, 0.14, 'square'],

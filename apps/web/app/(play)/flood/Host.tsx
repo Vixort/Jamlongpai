@@ -8,8 +8,8 @@ import { Splash } from '../_party/Splash';
 import { Bot } from './_game/bot';
 import { type Pop, scene } from './_game/draw';
 import { Figure } from './_game/Figure';
-import { type Hl, pickHighlight, worth } from './_game/highlight';
 import { cleanLook, cleanName, type Look, PLAYER_COLORS, randomLook } from './_game/look';
+import { type Hl, isScene, pickPotg, type SceneId, worth } from './_game/potg/pick';
 import {
   cleanInput,
   type Hello,
@@ -225,13 +225,14 @@ function HostGame() {
     (s: FloodSim, shots: Shots) => {
       const res = s.results();
       setResults(res);
-      const hl = pickHighlight(s.moments, res);
+      // The Play of the Game goes to 1st place in a random scene; `?potg=1`–`4` on the page picks one.
+      const ask = new URLSearchParams(window.location.search).get('potg');
+      const hl = pickPotg(s.moments, res, isScene(ask) ? (Number(ask) as SceneId) : undefined);
       setReel(hl ? { hl, freeze: shots.get(hl.id) } : null);
       const top = res.slice(0, 3).map((r) => ({ name: r.name, score: r.score, color: r.color }));
       res.forEach((r, i) => {
         const seat = seatsRef.current.find((x) => x.pid === r.id);
         const msg: ResMsg = { me: r, top, tips: tipsFor(r.stats, i) };
-        if (hl && hl.pid === r.id) msg.hl = hl;
         seat?.ch?.send('res', msg);
       });
       if (!hl) sound('win');

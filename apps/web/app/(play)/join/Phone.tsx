@@ -28,7 +28,6 @@ import {
   type Welcome,
 } from '../flood/_game/protocol';
 import { type Input, NO_INPUT } from '../flood/_game/sim';
-import { HighlightSave } from './HighlightSave';
 import { WaitRoom } from './WaitRoom';
 
 type Step = 'look' | 'wait' | 'play' | 'over';
@@ -62,8 +61,6 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
   const [net, setNet] = useState('');
   const [inRoom, setInRoom] = useState(false);
   const [color, setColor] = useState<string | null>(null);
-  /** The highlight screen was left, so the results show. */
-  const [hlSeen, setHlSeen] = useState(false);
   const pid = useRef('');
   const rt = useRef<Realtime | null>(null);
   const lobby = useRef<Channel | null>(null);
@@ -189,7 +186,6 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
       }
       if (event === 'res') {
         setRes(payload as ResMsg);
-        setHlSeen(false);
         goStep('over');
       }
     });
@@ -216,8 +212,6 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
     return (
       <Controller st={st} send={(i) => mine.current?.send('in', i)} net={net} name={cleanName(name)} look={look} />
     );
-  if (step === 'over' && res?.hl && res.hl.pid === pid.current && !hlSeen)
-    return <HighlightSave hl={res.hl} onDone={() => setHlSeen(true)} />;
   if (step === 'over' && res && look)
     return (
       <ResultStep

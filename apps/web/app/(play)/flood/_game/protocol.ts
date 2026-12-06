@@ -1,4 +1,3 @@
-import type { Hl } from './highlight';
 import type { Look } from './look';
 import type { Input, Result, Status } from './sim';
 
@@ -38,8 +37,6 @@ export interface ResMsg {
   top: { name: string; score: number; color: string }[];
   /** Three safety tips, the first about what happened to this player. */
   tips: string[];
-  /** Only on the phone of the player whose save is the highlight: what it needs to make the video. */
-  hl?: Hl;
 }
 
 export const isPid = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9]{6,16}$/.test(v);
