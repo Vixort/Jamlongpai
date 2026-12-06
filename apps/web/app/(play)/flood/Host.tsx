@@ -1,0 +1,659 @@
+'use client';
+
+import Link from 'next/link';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { Bot } from './_game/bot';
+import { type Pop, scene } from './_game/draw';
+import { Figure } from './_game/Figure';
+import { cleanLook, cleanName, type Look, randomLook } from './_game/look';
+import { type Channel, lobbyName, playerName, Realtime } from './_game/net';
+import {
+  cleanInput,
+  type Hello,
+  isPid,
+  MAX_PLAYERS,
+  newCode,
+  newPid,
+  type ResMsg,
+  type RoomPhase,
+  TIPS,
+} from './_game/protocol';
+import { BULL, CAUGHT, FloodSim, H, type Input, NO_INPUT, PRANK, type Result, SAVE, SURVIVE, W } from './_game/sim';
+import { sound } from './_game/sound';
+
+interface Seat {
+  pid: string;
+  name: string;
+  look: Look;
+  kind: 'phone' | 'bot' | 'keys';
+  ch?: Channel;
+  sent?: string;
+  sentAt?: number;
+}
+
+const BOT_NAMES = ['บอตฝน', 'บอตจ๋า', 'บอตต้น', 'บอตเมย์', 'บอตบอส', 'บอตมิว', 'บอตแก้ม', 'บอตโอ๊ต'];
+const STEP = 1 / 60;
+
+export function Host() {
+  const [code, setCode] = useState<string | null>(null);
+  const [origin, setOrigin] = useState('');
+  const [phase, setPhase] = useState<RoomPhase>('lobby');
+  const [seats, setSeats] = useState<Seat[]>([]);
+  const [netState, setNetState] = useState<'connecting' | 'open' | 'closed' | 'off'>('connecting');
+  const [results, setResults] = useState<Result[]>([]);
+  const seatsRef = useRef<Seat[]>([]);
+  const phaseRef = useRef<RoomPhase>('lobby');
+  const net = useRef<Realtime | null>(null);
+  const lobby = useRef<Channel | null>(null);
+  const sim = useRef<FloodSim | null>(null);
+
+  const update = useCallback((next: Seat[]) => {
+    seatsRef.current = next;
+    setSeats(next);
+  }, []);
+  const go = useCallback((p: RoomPhase) => {
+    phaseRef.current = p;
+    setPhase(p);
+    lobby.current?.send('room', { phase: p, n: seatsRef.current.length });
+  }, []);
+
+  // The room and its network.
+  useEffect(() => {
+    const room = newCode();
+    setCode(room);
+    setOrigin(window.location.origin);
+    const rt = Realtime.fromEnv();
+    if (!rt) {
+      setNetState('off');
+      return;
+    }
+    net.current = rt;
+    rt.onState = setNetState;
+    setNetState(rt.state);
+
+    const joinSeat = (pid: string) =>
+      rt.channel(playerName(room, pid), (event, payload) => {
+        if (event !== 'in') return;
+        const input = cleanInput(payload);
+        if (input) sim.current?.setInput(pid, input);
+      });
+
+    lobby.current = rt.channel(lobbyName(room), (event, payload) => {
+      const o = (payload ?? {}) as Partial<Hello>;
+      if (!isPid(o.pid)) return;
+      const pid = o.pid;
+      const list = seatsRef.current;
+      const seat = list.find((s) => s.pid === pid);
+      if (event === 'bye') {
+        if (!seat) return;
+        if (phaseRef.current === 'lobby') {
+          seat.ch?.leave();
+          update(list.filter((s) => s !== seat));
+        } else sim.current?.drop(pid);
+        return;
+      }
+      if (event !== 'hello') return;
+      if (seat) {
+        if (phaseRef.current === 'lobby') {
+          seat.name = cleanName(o.name);
+          seat.look = cleanLook(o.look);
+          update([...list]);
+        }
+        lobby.current?.send('welcome', { pid, ok: true });
+        lobby.current?.send('room', { phase: phaseRef.current, n: list.length });
+        return;
+      }
+      if (phaseRef.current !== 'lobby') {
+        lobby.current?.send('welcome', { pid, ok: false, why: 'เกมเริ่มไปแล้ว รอรอบหน้านะ' });
+        return;
+      }
+      if (list.length >= MAX_PLAYERS) {
+        // A bot gives up its place to a person.
+        const bot = [...list].reverse().find((s) => s.kind === 'bot');
+        if (!bot) {
+          lobby.current?.send('welcome', { pid, ok: false, why: `ห้องเต็มแล้ว (${MAX_PLAYERS} คน)` });
+          return;
+        }
+        list.splice(list.indexOf(bot), 1);
+      }
+      const next: Seat = { pid, name: cleanName(o.name), look: cleanLook(o.look), kind: 'phone', ch: joinSeat(pid) };
+      update([...list, next]);
+      lobby.current?.send('welcome', { pid, ok: true });
+      sound('pick');
+    });
+
+    const tick = setInterval(
+      () => lobby.current?.send('room', { phase: phaseRef.current, n: seatsRef.current.length }),
+      4000,
+    );
+    return () => {
+      clearInterval(tick);
+      rt.close();
+      net.current = null;
+    };
+  }, [update]);
+
+  const addBot = () => {
+    const list = seatsRef.current;
+    if (list.length >= MAX_PLAYERS) return;
+    const name = BOT_NAMES.find((n) => !list.some((s) => s.name === n)) ?? 'บอต';
+    update([...list, { pid: newPid(), name, look: randomLook(), kind: 'bot' }]);
+  };
+  const addKeys = () => {
+    const list = seatsRef.current;
+    if (list.length >= MAX_PLAYERS || list.some((s) => s.kind === 'keys')) return;
+    update([...list, { pid: newPid(), name: 'คีย์บอร์ด', look: randomLook(), kind: 'keys' }]);
+  };
+  const kick = (pid: string) => {
+    const list = seatsRef.current;
+    const seat = list.find((s) => s.pid === pid);
+    seat?.ch?.leave();
+    update(list.filter((s) => s.pid !== pid));
+  };
+
+  const start = () => {
+    if (!seatsRef.current.length) return;
+    const s = new FloodSim();
+    for (const seat of seatsRef.current) s.addPlayer(seat.pid, seat.name, seat.look, seat.kind === 'bot');
+    for (const seat of seatsRef.current) seat.sent = undefined;
+    sim.current = s;
+    setResults([]);
+    go('play');
+  };
+
+  const finish = useCallback(
+    (s: FloodSim) => {
+      const res = s.results();
+      setResults(res);
+      const top = res.slice(0, 3).map((r) => ({ name: r.name, score: r.score, shirt: r.look.shirt }));
+      res.forEach((r, i) => {
+        const seat = seatsRef.current.find((x) => x.pid === r.id);
+        const msg: ResMsg = { me: r, top, tip: TIPS[i % TIPS.length] as string };
+        seat?.ch?.send('res', msg);
+      });
+      sound('win');
+      go('over');
+    },
+    [go],
+  );
+
+  if (phase === 'play' && sim.current) return <Play sim={sim.current} seats={seats} onEnd={finish} />;
+  if (phase === 'over')
+    return (
+      <Podium
+        results={results}
+        onAgain={() => {
+          for (const seat of seatsRef.current) seat.sent = undefined;
+          go('lobby');
+        }}
+      />
+    );
+  return (
+    <Lobby
+      code={code}
+      origin={origin}
+      seats={seats}
+      netState={netState}
+      onBot={addBot}
+      onKeys={addKeys}
+      onKick={kick}
+      onStart={start}
+    />
+  );
+}
+
+// ——— lobby ———
+
+function Lobby({
+  code,
+  origin,
+  seats,
+  netState,
+  onBot,
+  onKeys,
+  onKick,
+  onStart,
+}: {
+  code: string | null;
+  origin: string;
+  seats: Seat[];
+  netState: string;
+  onBot: () => void;
+  onKeys: () => void;
+  onKick: (pid: string) => void;
+  onStart: () => void;
+}) {
+  const join = origin ? `${origin.replace(/^https?:\/\//, '')}/join` : '/join';
+  return (
+    <main className="relative min-h-dvh overflow-hidden bg-[#435367] text-[#fbf8f2]">
+      <div aria-hidden className="absolute inset-x-0 bottom-0 h-40 border-t-4 border-ink bg-[#2f6fae]" />
+      <div className="relative mx-auto flex min-h-dvh max-w-[1600px] flex-col gap-8 px-6 py-8 md:px-12">
+        <header className="flex flex-wrap items-start justify-between gap-6">
+          <div>
+            <Link href="/learn" className="text-sm font-semibold text-[#dcebf7] underline">
+              ← คลังเกม
+            </Link>
+            <h1 className="mt-2 font-display text-5xl font-bold md:text-6xl">น้ำมา!</h1>
+            <p className="mt-2 max-w-xl text-lg text-[#dcebf7] md:text-xl">
+              วิ่งหนีคลื่น 90 วินาที เก็บของป่วนเพื่อน อุ้มคนแก่ไปโยนขึ้นรถกู้ภัย ใครได้คะแนนมากสุดชนะ
+            </p>
+          </div>
+          <div className="rounded-3xl border-4 border-ink bg-surface px-6 py-4 text-ink shadow-[0_6px_0_#1d1b18]">
+            <p className="text-base font-semibold">
+              เปิดมือถือไปที่ <b className="font-display text-xl">{join}</b>
+            </p>
+            <p className="mt-1 text-sm text-ink-2">แล้วใส่รหัสห้อง</p>
+            <p className="font-mono text-6xl tracking-[0.2em]">
+              {code ? `${code.slice(0, 3)} ${code.slice(3)}` : '··· ···'}
+            </p>
+            <p className="mt-1 text-sm">
+              {netState === 'open'
+                ? 'พร้อมรับผู้เล่น'
+                : netState === 'off'
+                  ? 'ไม่ได้ตั้งค่า Supabase เล่นได้แค่บอตกับคีย์บอร์ด'
+                  : netState === 'closed'
+                    ? 'หลุดการเชื่อมต่อ กำลังต่อใหม่…'
+                    : 'กำลังเชื่อมต่อ…'}
+            </p>
+          </div>
+        </header>
+
+        <section aria-label="ผู้เล่นในห้อง" className="flex flex-1 flex-wrap items-end gap-4">
+          {seats.map((s) => (
+            <div key={s.pid} className="flex flex-col items-center gap-1">
+              <span
+                className="rounded-xl border-[3px] border-ink px-3 font-display text-lg font-bold"
+                style={{ background: s.look.shirt, color: '#fff' }}
+              >
+                {s.name}
+              </span>
+              <Figure look={s.look} pose="idle" height={170} label={`ตัวละครของ${s.name}`} />
+              <span className="text-sm text-[#dcebf7]">
+                {s.kind === 'phone' ? 'มือถือ' : s.kind === 'bot' ? 'บอต' : '← → ↑ Z X'}
+                {s.kind !== 'phone' && (
+                  <button type="button" className="ml-2 cursor-pointer underline" onClick={() => onKick(s.pid)}>
+                    เอาออก
+                  </button>
+                )}
+              </span>
+            </div>
+          ))}
+          {seats.length === 0 && (
+            <p className="w-full pb-24 text-center text-xl text-[#dcebf7]">รอเพื่อนเข้าห้อง หรือเพิ่มบอตเพื่อลองเล่น</p>
+          )}
+        </section>
+
+        <footer className="relative flex flex-wrap items-center gap-3 pb-4">
+          <span className="rounded-xl border-[3px] border-ink bg-surface px-4 py-2 text-ink">
+            <b>วิ่ง</b> หนีคลื่นไปทางขวา
+          </span>
+          <span className="rounded-xl border-[3px] border-ink bg-surface px-4 py-2 text-ink">
+            <b>อุ้มคนแก่</b> โยนขึ้นรถกู้ภัย +{SAVE}
+          </span>
+          <span className="rounded-xl border-[3px] border-ink bg-surface px-4 py-2 text-ink">
+            <b>หยิบของบนพื้น</b> ป่วนเพื่อน +{PRANK}
+          </span>
+          <span className="flex-1" />
+          <button
+            type="button"
+            onClick={onBot}
+            disabled={seats.length >= MAX_PLAYERS}
+            className="h-14 cursor-pointer rounded-2xl border-[3px] border-ink bg-surface px-5 font-display text-lg font-bold text-ink disabled:opacity-50"
+          >
+            + บอต
+          </button>
+          <button
+            type="button"
+            onClick={onKeys}
+            disabled={seats.length >= MAX_PLAYERS || seats.some((s) => s.kind === 'keys')}
+            className="h-14 cursor-pointer rounded-2xl border-[3px] border-ink bg-surface px-5 font-display text-lg font-bold text-ink disabled:opacity-50"
+          >
+            + เล่นด้วยคีย์บอร์ด
+          </button>
+          <button
+            type="button"
+            onClick={onStart}
+            disabled={!seats.length}
+            className="h-14 cursor-pointer rounded-2xl border-[3px] border-ink bg-[#3ecf8e] px-8 font-display text-xl font-bold text-[#0a2a1c] shadow-[0_5px_0_#1d1b18] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            เริ่มเกม ({seats.length}/{MAX_PLAYERS})
+          </button>
+        </footer>
+      </div>
+    </main>
+  );
+}
+
+// ——— the round ———
+
+interface Toast {
+  id: number;
+  text: string;
+}
+
+const KEYS: Record<string, keyof Input> = {
+  ArrowLeft: 'l',
+  a: 'l',
+  ArrowRight: 'r',
+  d: 'r',
+  ArrowUp: 'j',
+  w: 'j',
+  ' ': 'j',
+  z: 'u',
+  j: 'u',
+  x: 'd',
+  k: 'd',
+};
+
+function Play({ sim, seats, onEnd }: { sim: FloodSim; seats: Seat[]; onEnd: (s: FloodSim) => void }) {
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const [scale, setScale] = useState(1);
+  const [hud, setHud] = useState({
+    left: 90,
+    count: 3,
+    dist: 0,
+    truck: false,
+    board: [] as { name: string; score: number; shirt: string }[],
+  });
+  const [toasts, setToasts] = useState<Toast[]>([]);
+
+  useEffect(() => {
+    const fit = () => setScale(Math.min(window.innerWidth / W, window.innerHeight / H));
+    fit();
+    window.addEventListener('resize', fit);
+    return () => window.removeEventListener('resize', fit);
+  }, []);
+
+  useEffect(() => {
+    const cv = canvas.current;
+    const c = cv?.getContext('2d');
+    if (!cv || !c) return;
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
+    cv.width = W * dpr;
+    cv.height = H * dpr;
+    const calm = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const bots = seats.filter((s) => s.kind === 'bot').map((s, i) => new Bot(s.pid, 0.35 + (i % 4) * 0.15));
+    const keysSeat = seats.find((s) => s.kind === 'keys');
+    const keys: Input = { ...NO_INPUT };
+    const onKey = (e: KeyboardEvent) => {
+      const k = KEYS[e.key.length === 1 ? e.key.toLowerCase() : e.key];
+      if (!k || !keysSeat) return;
+      e.preventDefault();
+      keys[k] = e.type === 'keydown';
+      sim.setInput(keysSeat.pid, keys);
+    };
+    window.addEventListener('keydown', onKey);
+    window.addEventListener('keyup', onKey);
+
+    let raf = 0;
+    let last = performance.now();
+    let acc = 0;
+    let hudAt = 0;
+    let lastCount = 4;
+    let toastId = 0;
+    const pops: Pop[] = [];
+    const start = last;
+
+    const frame = (now: number) => {
+      acc += Math.min(0.25, (now - last) / 1000);
+      last = now;
+      while (acc >= STEP) {
+        for (const b of bots) sim.setInput(b.id, b.input(sim, STEP));
+        sim.step(STEP);
+        acc -= STEP;
+      }
+      for (const ev of sim.events) {
+        if (ev.k === 'pop') pops.push({ ...ev, age: 0 });
+        else if (ev.k === 'toast') {
+          const id = ++toastId;
+          setToasts((t) => [...t.slice(-2), { id, text: ev.text }]);
+          setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200);
+        } else sound(ev.s);
+      }
+      sim.events.length = 0;
+      for (const p of pops) p.age += 1 / 60;
+      while (pops.length && (pops[0] as Pop).age > 1.2) pops.shift();
+
+      c.setTransform(dpr, 0, 0, dpr, 0, 0);
+      scene(c, sim, (now - start) / 1000, pops, calm);
+
+      if (now - hudAt > 120) {
+        hudAt = now;
+        const count = Math.ceil(-sim.t);
+        if (count !== lastCount && count >= 0) {
+          sound(count === 0 ? 'go' : 'tick');
+          lastCount = count;
+        }
+        setHud({
+          left: Math.ceil(sim.left),
+          count,
+          dist: Math.max(0, Math.round((sim.wave - 120) / 10)),
+          truck: sim.truckHere,
+          board: sim.ranking().map((p) => ({ name: p.name, score: p.score, shirt: p.look.shirt })),
+        });
+        // Each phone hears about its own player only, and only when something it shows has changed.
+        for (const seat of seats) {
+          if (!seat.ch) continue;
+          const st = sim.status(seat.pid);
+          if (!st) continue;
+          const json = JSON.stringify(st);
+          if (json !== seat.sent || now - (seat.sentAt ?? 0) > 2500) {
+            if (seat.ch.send('st', st)) {
+              seat.sent = json;
+              seat.sentAt = now;
+            }
+          }
+        }
+      }
+      if (sim.over) {
+        onEnd(sim);
+        return;
+      }
+      raf = requestAnimationFrame(frame);
+    };
+    raf = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.removeEventListener('keydown', onKey);
+      window.removeEventListener('keyup', onKey);
+    };
+  }, [sim, seats, onEnd]);
+
+  const deg = Math.round((hud.left / 90) * 360);
+  return (
+    <main className="fixed inset-0 overflow-hidden bg-ink">
+      <div
+        className="absolute left-1/2 top-1/2 origin-center"
+        style={{ width: W, height: H, transform: `translate(-50%, -50%) scale(${scale})` }}
+      >
+        <canvas ref={canvas} style={{ width: W, height: H }} className="block" aria-label="ฉากวิ่งหนีคลื่น" />
+
+        <div className="absolute left-8 top-7 flex items-center gap-4">
+          <div
+            className="grid size-[108px] place-items-center rounded-full border-4 border-ink"
+            style={{ background: `conic-gradient(#e89b2d 0 ${deg}deg, rgba(251,248,242,.25) 0 360deg)` }}
+          >
+            <div className="grid size-20 place-items-center rounded-full bg-ink font-display text-3xl font-bold text-[#fbf8f2]">
+              {Math.floor(hud.left / 60)}:{String(hud.left % 60).padStart(2, '0')}
+            </div>
+          </div>
+          <div className="flex flex-col text-[#fbf8f2]">
+            <b className="font-display text-2xl">ระยะ {hud.dist} ม.</b>
+            <span className="text-base">
+              {hud.left > 60
+                ? `คลื่นเร่งขึ้นในอีก ${hud.left - 60} วิ`
+                : hud.left > 30
+                  ? `คลื่นเร่งขึ้นในอีก ${hud.left - 30} วิ`
+                  : 'คลื่นเร็วสุดแล้ว!'}
+            </span>
+          </div>
+        </div>
+
+        {hud.truck && (
+          <div className="absolute left-1/2 top-8 flex -translate-x-1/2 items-center gap-3 rounded-2xl border-4 border-ink bg-[#e89b2d] px-5 py-3 shadow-[0_6px_0_#1d1b18]">
+            <span className="size-4 animate-pulse rounded-full border-[3px] border-ink bg-[#d6332b]" />
+            <span className="font-display text-2xl font-bold text-ink">
+              รถกู้ภัยมาแล้ว! อุ้มคนแก่อยู่ กด “ใช้ของ” ค้างเพื่อเล็ง ปล่อยเพื่อโยน
+            </span>
+          </div>
+        )}
+
+        <div className="absolute right-7 top-7 flex w-64 flex-col gap-1.5 rounded-2xl border-[3px] border-ink bg-ink/80 px-4 py-3 text-[#fbf8f2]">
+          <b className="font-display text-lg">คะแนนสด</b>
+          {hud.board.map((r, i) => (
+            // biome-ignore lint/suspicious/noArrayIndexKey: the rows are places on the board, re-sorted every update
+            <div key={i} className="flex items-center gap-2.5 text-[17px]">
+              <span className="w-4 text-[#c9c0b2]">{i + 1}</span>
+              <span className="size-3.5 rounded border-2 border-[#fbf8f2]" style={{ background: r.shirt }} />
+              <span className="flex-1 truncate">{r.name}</span>
+              <b className="font-display">{r.score}</b>
+            </div>
+          ))}
+        </div>
+
+        <div
+          className="absolute bottom-6 left-1/2 flex -translate-x-1/2 flex-col items-center gap-2"
+          aria-live="polite"
+        >
+          {toasts.map((t) => (
+            <div key={t.id} className="rounded-full border-[3px] border-ink bg-surface px-5 py-2 text-[19px] text-ink">
+              {t.text}
+            </div>
+          ))}
+        </div>
+
+        {hud.count > 0 && (
+          <div className="absolute inset-0 grid place-items-center bg-ink/30">
+            <div className="text-center text-[#fbf8f2]">
+              <p className="font-display text-[200px] font-bold leading-none [text-shadow:0_8px_0_#1d1b18]">
+                {hud.count}
+              </p>
+              <p className="font-display text-3xl font-bold">เตรียมวิ่ง! คลื่นมาจากทางซ้าย</p>
+            </div>
+          </div>
+        )}
+      </div>
+    </main>
+  );
+}
+
+// ——— the end ———
+
+function Podium({ results, onAgain }: { results: Result[]; onAgain: () => void }) {
+  const [first, second, third] = results;
+  const most = (k: 'elders' | 'pranks' | 'slips') =>
+    results.reduce<Result | null>((a, b) => (b.stats[k] > (a?.stats[k] ?? 0) ? b : a), null);
+  const hero = most('elders');
+  const prank = most('pranks');
+  const slip = most('slips');
+  const block = (r: Result | undefined, h: number, place: number, big = false) =>
+    r ? (
+      <div className="flex flex-col items-center">
+        <span
+          className={`rounded-xl border-[3px] border-ink px-3 font-display font-bold ${big ? 'text-2xl' : 'text-xl'}`}
+          style={{ background: r.look.shirt, color: '#fff' }}
+        >
+          {r.name} {r.score}
+        </span>
+        <Figure look={r.look} pose={big ? 'jump' : 'idle'} height={big ? 200 : 170} label={`ตัวละครของ${r.name}`} />
+        <div
+          className="grid w-40 place-items-start justify-center border-[3px] border-b-0 border-ink bg-[#d9c3a0] pt-2 font-display text-5xl font-bold text-ink"
+          style={{ height: h }}
+        >
+          {place}
+        </div>
+      </div>
+    ) : null;
+
+  return (
+    <main className="relative min-h-dvh overflow-hidden bg-[#5d7a93]">
+      <div className="mx-auto grid min-h-dvh max-w-[1600px] gap-8 px-6 py-8 lg:grid-cols-[1fr_760px] lg:px-10">
+        <div className="relative flex flex-col justify-end">
+          <h1 className="absolute left-0 top-0 font-display text-5xl font-bold text-[#fbf8f2]">หมดเวลา!</h1>
+          <div className="flex items-end justify-center gap-2">
+            {block(second, 170, 2)}
+            {block(first, 250, 1, true)}
+            {block(third, 110, 3)}
+          </div>
+          <div className="h-10 border-t-[3px] border-[#fbf8f2] bg-[#2f6fae]/85" />
+        </div>
+        <section className="flex flex-col gap-4 self-start rounded-3xl border-4 border-ink bg-surface p-7 shadow-[0_8px_0_#1d1b18]">
+          <h2 className="font-display text-3xl font-bold">กระดานคะแนน</h2>
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-[17px]">
+              <thead>
+                <tr className="text-right text-sm text-ink-2">
+                  <th className="px-1.5 py-2 text-left font-semibold">#</th>
+                  <th className="px-1.5 py-2 text-left font-semibold">ผู้เล่น</th>
+                  <th className="px-1.5 py-2 font-semibold">ส่งขึ้นรถ</th>
+                  <th className="px-1.5 py-2 font-semibold">กลางที่นอน</th>
+                  <th className="px-1.5 py-2 font-semibold">แกล้งโดน</th>
+                  <th className="px-1.5 py-2 font-semibold">รอด</th>
+                  <th className="px-1.5 py-2 font-semibold">คลื่นทัน</th>
+                  <th className="px-1.5 py-2 font-semibold">รวม</th>
+                </tr>
+              </thead>
+              <tbody>
+                {results.map((r) => (
+                  <tr key={r.id} className="border-t-2 border-line text-right">
+                    <td className="px-1.5 py-3 text-left font-display text-xl font-bold">{r.rank}</td>
+                    <td className="px-1.5 py-3 text-left font-semibold">
+                      <span className="inline-flex items-center gap-2">
+                        <span
+                          className="size-4 rounded-full border-2 border-ink"
+                          style={{ background: r.look.shirt }}
+                        />
+                        {r.name}
+                      </span>
+                    </td>
+                    <td className="px-1.5 py-3">{r.stats.elders} คน</td>
+                    <td className="px-1.5 py-3">{r.stats.bulls}</td>
+                    <td className="px-1.5 py-3">{r.stats.pranks}</td>
+                    <td className="px-1.5 py-3">{r.survived ? `+${SURVIVE}` : '—'}</td>
+                    <td className="px-1.5 py-3 text-alert">{r.stats.caught ? `−${r.stats.caught * CAUGHT}` : '0'}</td>
+                    <td className="px-1.5 py-3 font-display text-2xl font-bold">{r.score}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="text-sm text-ink-2">
+            ส่งคนแก่ขึ้นรถ +{SAVE} · ลงกลางที่นอน +{BULL} · แกล้งโดน +{PRANK} · รอดถึงหมดเวลา +{SURVIVE} · คลื่นทัน −{CAUGHT} ต่อครั้ง
+          </p>
+          <div className="flex flex-wrap gap-2.5 text-[15px]">
+            {hero && hero.stats.elders > 0 && (
+              <span className="rounded-full border-2 border-ink bg-[#dcebe6] px-3.5 py-2">
+                <b>ฮีโร่ของชุมชน</b> {hero.name} · ส่งคนแก่ {hero.stats.elders} คน
+              </span>
+            )}
+            {prank && prank.stats.pranks > 0 && (
+              <span className="rounded-full border-2 border-ink bg-[#ece3f7] px-3.5 py-2">
+                <b>จอมแกล้ง</b> {prank.name} · แกล้งโดน {prank.stats.pranks} ครั้ง
+              </span>
+            )}
+            {slip && slip.stats.slips > 0 && (
+              <span className="rounded-full border-2 border-ink bg-[#fcebe4] px-3.5 py-2">
+                <b>ลื่นบ่อยสุด</b> {slip.name} · {slip.stats.slips} ครั้ง
+              </span>
+            )}
+          </div>
+          <div className="flex justify-end gap-3 pt-2">
+            <Link
+              href="/learn"
+              className="grid h-14 place-items-center rounded-2xl border-[3px] border-ink bg-surface px-6 font-display text-lg font-bold text-ink"
+            >
+              กลับคลังเกม
+            </Link>
+            <button
+              type="button"
+              onClick={onAgain}
+              className="h-14 cursor-pointer rounded-2xl border-[3px] border-ink bg-[#3ecf8e] px-8 font-display text-xl font-bold text-[#0a2a1c] shadow-[0_5px_0_#1d1b18]"
+            >
+              เล่นอีกรอบ
+            </button>
+          </div>
+        </section>
+      </div>
+    </main>
+  );
+}
