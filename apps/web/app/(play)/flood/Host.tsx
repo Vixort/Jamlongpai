@@ -2,18 +2,21 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { type Channel, Realtime } from '../_party/realtime';
+import { answerWho } from '../_party/room';
 import { Bot } from './_game/bot';
 import { type Pop, scene } from './_game/draw';
 import { Figure } from './_game/Figure';
 import { cleanLook, cleanName, type Look, randomLook } from './_game/look';
-import { type Channel, lobbyName, playerName, Realtime } from './_game/net';
 import {
   cleanInput,
   type Hello,
   isPid,
+  lobbyName,
   MAX_PLAYERS,
   newCode,
   newPid,
+  playerName,
   type ResMsg,
   type RoomPhase,
   TIPS,
@@ -77,6 +80,13 @@ export function Host() {
         const input = cleanInput(payload);
         if (input) sim.current?.setInput(pid, input);
       });
+
+    answerWho(rt, room, () => ({
+      game: 'flood',
+      phase: phaseRef.current,
+      names: seatsRef.current.slice(0, 8).map((s) => s.name),
+      n: seatsRef.current.length,
+    }));
 
     lobby.current = rt.channel(lobbyName(room), (event, payload) => {
       const o = (payload ?? {}) as Partial<Hello>;

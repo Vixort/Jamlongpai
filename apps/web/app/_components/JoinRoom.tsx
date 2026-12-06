@@ -3,121 +3,158 @@
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useState } from 'react';
-import type { Pose } from '../(play)/flood/_game/draw';
-import { Figure } from '../(play)/flood/_game/Figure';
-import type { ItemKind } from '../(play)/flood/_game/items';
-import type { Look } from '../(play)/flood/_game/look';
+import { hostHref } from '../(play)/_party/games';
+import { isCode } from '../(play)/_party/room';
+import { CodeBoxes } from './CodeBoxes';
 
-/** Three players from the game, fixed so the server and the browser draw the same thing. */
-const CAST: { look: Look; pose: Pose; item: ItemKind | null }[] = [
-  {
-    look: {
-      skin: '#e8b48a',
-      hairStyle: 'spiky',
-      hair: '#1d1b18',
-      shirt: '#e89b2d',
-      pants: '#3a4a6b',
-      hat: 'none',
-      hatColor: '#c8432b',
-      vest: false,
-    },
-    pose: 'run',
-    item: 'banana',
-  },
-  {
-    look: {
-      skin: '#c68a5a',
-      hairStyle: 'bun',
-      hair: '#2b2622',
-      shirt: '#d6457f',
-      pants: '#2f3a47',
-      hat: 'none',
-      hatColor: '#1f6fb2',
-      vest: true,
-    },
-    pose: 'carryElder',
-    item: null,
-  },
-  {
-    look: {
-      skin: '#f6d3b3',
-      hairStyle: 'round',
-      hair: '#6b3e1f',
-      shirt: '#1f6fb2',
-      pants: '#6b4a2f',
-      hat: 'cap',
-      hatColor: '#c8432b',
-      vest: false,
-    },
-    pose: 'jump',
-    item: 'durian',
-  },
+/** The "group play" mark: a big screen and a phone. Shared by this band and the game cards. */
+export function PartyIcon({ className = 'size-5' }: { className?: string }) {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth="2"
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+      className={className}
+    >
+      <rect x="2" y="4" width="13" height="9" rx="1.5" />
+      <path d="M6 17h5" />
+      <rect x="17" y="9" width="5" height="11" rx="1.2" />
+    </svg>
+  );
+}
+
+const PHONES = [
+  { color: '#e89b2d', turn: '-rotate-[8deg]', lift: '' },
+  { color: '#d6457f', turn: '', lift: 'max-md:hidden md:mb-10' },
+  { color: '#3ecf8e', turn: 'rotate-[9deg]', lift: '' },
 ];
 
-/** A band with the room-code box for the multiplayer game น้ำมา!, for the home page and /learn. */
+/** A big screen showing a room code, with phones around it: the idea of every party game. */
+function Scene() {
+  return (
+    <div aria-hidden="true" className="relative h-[250px] md:h-[540px]">
+      <div className="absolute top-9 left-1/2 flex -translate-x-1/2 flex-col items-center md:top-16">
+        <div className="h-[146px] w-[250px] rounded-[10px] border-[3px] border-surface bg-[#0e1720] p-2 md:h-[290px] md:w-[500px] md:rounded-[14px] md:border-4 md:p-3.5">
+          <div className="flex h-full flex-col items-center justify-center gap-2 rounded bg-[#2f6fae] md:gap-3.5 md:rounded-md">
+            <span className="font-semibold text-[#dcebf7] text-xs md:text-[15px]">รหัสห้อง</span>
+            <span className="flex items-center gap-1 md:gap-1.5">
+              {'482913'.split('').map((d, i) => (
+                <span
+                  // biome-ignore lint/suspicious/noArrayIndexKey: a fixed picture
+                  key={i}
+                  className={`flex h-9 w-7 items-center justify-center rounded bg-surface font-mono font-semibold text-ink text-xl md:h-[58px] md:w-[46px] md:rounded-lg md:text-[34px] ${i === 3 ? 'ml-1.5 md:ml-2.5' : ''}`}
+                >
+                  {d}
+                </span>
+              ))}
+            </span>
+            <span className="hidden items-center gap-1.5 md:flex">
+              {PHONES.map((p) => (
+                <span
+                  key={p.color}
+                  className="size-3.5 rounded-full border-2 border-[#0e1720]"
+                  style={{ background: p.color }}
+                />
+              ))}
+              <span className="ml-1.5 text-[#dcebf7] text-sm">เข้ามาแล้ว 3 คน</span>
+            </span>
+          </div>
+        </div>
+        <div className="h-3.5 w-4 bg-surface md:h-6 md:w-[26px]" />
+        <div className="h-1.5 w-[90px] rounded-full bg-surface md:h-2 md:w-40" />
+      </div>
+      <div className="absolute inset-x-6 top-[132px] flex items-end justify-between md:inset-x-auto md:top-[400px] md:left-1/2 md:w-[470px] md:-translate-x-1/2">
+        {PHONES.map((p) => (
+          <div
+            key={p.color}
+            className={`h-20 w-11 rounded-[11px] border-[3px] border-ink p-1 md:h-[136px] md:w-[76px] md:rounded-2xl md:border-4 md:p-1.5 ${p.turn} ${p.lift}`}
+            style={{ background: p.color }}
+          >
+            <div className="flex h-full items-end justify-between rounded-md bg-surface p-1.5 md:rounded-[9px] md:px-1.5 md:py-2">
+              <span className="hidden size-[18px] rounded-full bg-[#22303f] md:block" />
+              <span
+                className="hidden size-[22px] rounded-full border-2 border-ink md:block"
+                style={{ background: p.color }}
+              />
+            </div>
+          </div>
+        ))}
+      </div>
+      <div className="absolute inset-x-0 bottom-0 h-3.5 border-surface border-t-[3px] bg-[#1b2633] md:left-1/2 md:h-5 md:w-[640px] md:-translate-x-1/2" />
+    </div>
+  );
+}
+
+/** The room-code box for every multiplayer game, on the home page and /learn. No game is named: the code says which. */
 export function JoinRoom() {
   const router = useRouter();
   const [code, setCode] = useState('');
-  const ok = /^\d{6}$/.test(code);
+  const ok = isCode(code);
   return (
-    <section aria-labelledby="join-room-h" className="bg-[#22303f] text-[#fbf8f2]">
-      <div className="mx-auto grid w-full max-w-[1920px] items-end gap-8 px-4 pt-10 md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:px-8 xl:px-12">
-        <div className="flex flex-col gap-4 pb-10 md:pb-14">
-          <span className="w-fit rounded-full bg-[#e89b2d] px-3 py-1 font-semibold text-[#1d1b18] text-sm">
-            เกมหลายผู้เล่น · มือถือเป็นจอย
+    <section aria-labelledby="join-room-h" className="overflow-hidden bg-[#22303f] text-surface">
+      <div className="mx-auto grid w-full max-w-[1920px] md:grid-cols-[minmax(0,1fr)_minmax(0,1fr)] md:gap-12 md:px-8 xl:px-12">
+        <div className="flex flex-col gap-4 px-5 pt-7 pb-8 max-md:order-2 md:justify-center md:gap-5 md:px-0 md:py-14">
+          <span className="flex w-fit items-center gap-2 rounded-full bg-accent py-1.5 pr-3.5 pl-2.5 font-semibold text-ink text-sm md:text-[15px]">
+            <PartyIcon />
+            เล่นเป็นกลุ่ม · มือถือเป็นจอย
           </span>
-          <h2 id="join-room-h" className="font-bold font-display text-[30px] md:text-[42px]">
-            น้ำมา! เล่นกับเพื่อนในห้อง
+          <h2 id="join-room-h" className="font-bold font-display text-[32px] leading-tight md:text-[48px]">
+            มีรหัสห้องแล้ว? ใส่ตรงนี้
           </h2>
-          <p className="max-w-[34em] text-[#dcebf7]">
-            วิ่งหนีคลื่น ป่วนเพื่อนด้วยของบนพื้น แล้วอุ้มคนแก่ไปโยนขึ้นรถกู้ภัย เปิดเกมบนจอใหญ่ แล้วทุกคนใส่รหัสห้องจากมือถือ
+          <p className="max-w-[34em] text-[#dcebf7] md:text-lg">
+            รหัส 6 หลักขึ้นอยู่บนจอใหญ่ของคนเปิดห้อง ใส่แล้วมือถือของคุณจะกลายเป็นจอยของเกมในห้องนั้นทันที ไม่ต้องลงแอป
           </p>
           <form
-            className="flex max-w-[30rem] flex-wrap gap-3"
+            className="mt-1 flex flex-col gap-2.5"
             onSubmit={(e) => {
               e.preventDefault();
               if (ok) router.push(`/join?code=${code}`);
             }}
           >
-            <label htmlFor="join-room-code" className="sr-only">
+            <label htmlFor="join-room-code" className="font-semibold text-[#c9d6e2] text-sm md:text-[15px]">
               รหัสห้อง 6 หลัก
             </label>
-            <input
-              id="join-room-code"
-              inputMode="numeric"
-              autoComplete="off"
-              maxLength={6}
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-              placeholder="รหัสห้อง 6 หลัก"
-              className="h-14 min-w-0 flex-1 rounded-xl border-[3px] border-[#fbf8f2] bg-[#fbf8f2] px-4 text-center font-mono text-[#1d1b18] text-2xl tracking-[0.2em] placeholder:font-sans placeholder:text-base placeholder:tracking-normal"
-            />
-            <button
-              type="submit"
-              disabled={!ok}
-              className="h-14 cursor-pointer rounded-xl border-[3px] border-[#1d1b18] bg-[#3ecf8e] px-6 font-bold font-display text-[#0a2a1c] text-xl shadow-[0_4px_0_#0e1720] disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              เข้าห้อง
-            </button>
+            <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-4">
+              <CodeBoxes id="join-room-code" value={code} onChange={setCode} tone="dark" />
+              <button
+                type="submit"
+                disabled={!ok}
+                className="flex h-[60px] cursor-pointer items-center justify-center gap-2.5 rounded-[14px] border-[3px] border-ink bg-[#3ecf8e] px-7 font-bold font-display text-[#0a2a1c] text-[21px] shadow-[0_5px_0_#0e1720] disabled:cursor-not-allowed disabled:opacity-55 disabled:shadow-none sm:h-[72px] sm:text-[22px]"
+              >
+                เข้าห้อง
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="2.5"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  aria-hidden="true"
+                  className="size-[22px]"
+                >
+                  <path d="M5 12h14" />
+                  <path d="m13 6 6 6-6 6" />
+                </svg>
+              </button>
+            </div>
           </form>
-          <p className="text-[#c9d6e2] text-[15px]">
+          <p className="text-[#c9d6e2] text-sm md:text-[15px]">
             เป็นคนเปิดห้องเอง?{' '}
-            <Link href="/flood" className="font-semibold text-[#f2c230] underline underline-offset-4">
-              เปิดจอใหญ่ที่นี่
+            <Link
+              href={hostHref}
+              className="font-semibold text-[#f2c230] underline underline-offset-4 hover:text-[#ffe08a]"
+            >
+              เลือกเกมแล้วเปิดบนจอใหญ่
             </Link>{' '}
-            (ใช้คอมหรือทีวี แล้วให้เพื่อนใส่รหัสที่ขึ้นบนจอ)
+            <span className="max-md:hidden">คอมหรือทีวีก็ได้</span>
           </p>
         </div>
-        <div
-          className="relative flex h-[230px] items-end justify-center gap-2 overflow-hidden md:h-[300px]"
-          aria-hidden="true"
-        >
-          <div className="absolute inset-x-0 bottom-0 h-12 border-[#fbf8f2] border-t-[3px] bg-[#2f6fae]" />
-          {CAST.map((c) => (
-            <div key={c.look.shirt} className="relative -mb-1">
-              <Figure look={c.look} pose={c.pose} item={c.item} height={220} />
-            </div>
-          ))}
+        <div className="max-md:order-1">
+          <Scene />
         </div>
       </div>
     </section>

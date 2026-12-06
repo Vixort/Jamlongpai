@@ -54,3 +54,7 @@ export const TIPS = [
   'ตัดไฟที่เบรกเกอร์ก่อนน้ำเข้าบ้าน และอย่าแตะปลั๊กตอนตัวเปียก',
   'ติดตามประกาศเตือนภัยจากหน่วยงานในพื้นที่ และโทรแจ้ง 1784 เมื่อต้องการความช่วยเหลือ',
 ];
+
+/** The room's shared channel, and one channel per phone with only the big screen on it. */
+export const lobbyName = (code: string) => `flood-${code}`;
+export const playerName = (code: string, pid: string) => `flood-${code}-${pid}`;

@@ -1,12 +1,12 @@
 import type { Metadata } from 'next';
-import { Phone } from './Phone';
+import { JoinFlow } from './JoinFlow';
 
 export const metadata: Metadata = {
-  title: 'เข้าห้องเกม น้ำมา!',
-  description: 'ใส่รหัสห้องจากจอใหญ่ แต่งตัวละคร แล้วใช้มือถือเป็นจอย',
+  title: 'เข้าห้องเกม',
+  description: 'ใส่รหัสห้อง 6 หลักจากจอใหญ่ แล้วใช้มือถือเป็นจอยของเกมในห้องนั้น',
 };
 
 export default async function JoinPage({ searchParams }: { searchParams: Promise<{ code?: string }> }) {
   const { code } = await searchParams;
-  return <Phone initialCode={/^\d{6}$/.test(code ?? '') ? (code as string) : ''} />;
+  return <JoinFlow initialCode={/^\d{6}$/.test(code ?? '') ? (code as string) : ''} />;
 }

@@ -1,6 +1,6 @@
 /**
  * A very small client for Supabase Realtime Broadcast, spoken straight over a WebSocket (the Phoenix
- * protocol, version 1.0.0), so the game needs no extra package. It only does what the game uses:
+ * protocol, version 1.0.0), so the games need no extra package. It only does what the games use:
  * join public channels, send broadcasts, receive them, keep the line alive and reconnect.
  *
  * Free plan limits (checked 2026-12-06): 100 messages a second for the whole project, 2 million a
@@ -155,6 +155,3 @@ export class Realtime {
 }
 
 export type Channel = ReturnType<Realtime['channel']>;
-
-export const lobbyName = (code: string) => `flood-${code}`;
-export const playerName = (code: string, pid: string) => `flood-${code}-${pid}`;

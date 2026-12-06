@@ -1,6 +1,7 @@
 'use client';
 
 import { type PointerEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
+import { type Channel, Realtime } from '../_party/realtime';
 import type { Pose } from '../flood/_game/draw';
 import { Figure } from '../flood/_game/Figure';
 import { ITEMS } from '../flood/_game/items';
@@ -17,11 +18,18 @@ import {
   SHIRTS,
   SKINS,
 } from '../flood/_game/look';
-import { type Channel, lobbyName, playerName, Realtime } from '../flood/_game/net';
-import { newPid, type ResMsg, type Room, type StMsg, type Welcome } from '../flood/_game/protocol';
+import {
+  lobbyName,
+  newPid,
+  playerName,
+  type ResMsg,
+  type Room,
+  type StMsg,
+  type Welcome,
+} from '../flood/_game/protocol';
 import { type Input, NO_INPUT } from '../flood/_game/sim';
 
-type Step = 'code' | 'look' | 'wait' | 'play' | 'over';
+type Step = 'look' | 'wait' | 'play' | 'over';
 
 const store = {
   get(k: string) {
@@ -40,9 +48,9 @@ const store = {
   },
 };
 
-export function Phone({ initialCode }: { initialCode: string }) {
-  const [step, setStep] = useState<Step>('code');
-  const [code, setCode] = useState(initialCode);
+/** The phone side of น้ำมา!, once the room code has been checked. `onLeave` goes back to the code box. */
+export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) => void }) {
+  const [step, setStep] = useState<Step>('look');
   const [name, setName] = useState('');
   const [look, setLook] = useState<Look | null>(null);
   const [error, setError] = useState('');
@@ -56,8 +64,11 @@ export function Phone({ initialCode }: { initialCode: string }) {
   const lobby = useRef<Channel | null>(null);
   const mine = useRef<Channel | null>(null);
   const welcomed = useRef(false);
-  const stepRef = useRef<Step>('code');
+  const stepRef = useRef<Step>('look');
   const me = useRef({ name: '', look: null as Look | null });
+
+  const onLeaveRef = useRef(onLeave);
+  onLeaveRef.current = onLeave;
 
   const goStep = useCallback((s: Step) => {
     stepRef.current = s;
@@ -141,8 +152,7 @@ export function Phone({ initialCode }: { initialCode: string }) {
             setInRoom(true);
             setError('');
           } else {
-            setError(o.why ?? 'เข้าห้องไม่ได้');
-            goStep('code');
+            onLeaveRef.current(o.why ?? 'เข้าห้องไม่ได้');
           }
         }
         if (event === 'room' && (o.phase === 'lobby' || o.phase === 'play' || o.phase === 'over')) {
@@ -169,18 +179,6 @@ export function Phone({ initialCode }: { initialCode: string }) {
     goStep('wait');
   };
 
-  if (step === 'code')
-    return (
-      <CodeStep
-        code={code}
-        setCode={setCode}
-        error={error}
-        onNext={() => {
-          setError('');
-          goStep('look');
-        }}
-      />
-    );
   if (step === 'look' && look)
     return (
       <LookStep
@@ -238,60 +236,6 @@ export function Phone({ initialCode }: { initialCode: string }) {
 
 function Shell({ children }: { children: ReactNode }) {
   return <main className="flex min-h-dvh flex-col bg-paper text-ink">{children}</main>;
-}
-
-function CodeStep({
-  code,
-  setCode,
-  error,
-  onNext,
-}: {
-  code: string;
-  setCode: (v: string) => void;
-  error: string;
-  onNext: () => void;
-}) {
-  const ok = /^\d{6}$/.test(code);
-  return (
-    <Shell>
-      <div className="relative h-72 flex-none overflow-hidden bg-[#435367]">
-        <div className="absolute inset-x-0 bottom-0 h-14 border-t-4 border-ink bg-[#2f6fae]" />
-        <h1 className="absolute left-6 top-6 font-display text-5xl font-bold text-[#fbf8f2]">น้ำมา!</h1>
-        <p className="absolute left-6 top-24 max-w-60 text-[#dcebf7]">วิ่งหนีคลื่น ป่วนเพื่อน ช่วยคนแก่ขึ้นรถกู้ภัย</p>
-      </div>
-      <form
-        className="flex flex-1 flex-col gap-4 px-6 py-6"
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (ok) onNext();
-        }}
-      >
-        <label htmlFor="code" className="font-display text-2xl font-bold">
-          รหัสห้อง 6 หลัก
-        </label>
-        <p className="-mt-3 text-ink-2">ดูจากจอใหญ่</p>
-        <input
-          id="code"
-          inputMode="numeric"
-          autoComplete="off"
-          maxLength={6}
-          value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          className="h-20 rounded-2xl border-[3px] border-ink bg-surface text-center font-mono text-5xl tracking-[0.25em]"
-          placeholder="000000"
-        />
-        {error && <p className="font-semibold text-alert">{error}</p>}
-        <span className="flex-1" />
-        <button
-          type="submit"
-          disabled={!ok}
-          className="h-16 cursor-pointer rounded-2xl border-[3px] border-ink bg-[#3ecf8e] font-display text-2xl font-bold text-[#0a2a1c] shadow-[0_5px_0_#1d1b18] disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          ต่อไป
-        </button>
-      </form>
-    </Shell>
-  );
 }
 
 type Tab = 'skin' | 'hair' | 'shirt' | 'hat';
