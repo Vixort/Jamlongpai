@@ -1,3 +1,4 @@
+import { execSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import type { NextConfig } from 'next';
@@ -7,7 +8,22 @@ import type { NextConfig } from 'next';
 const rootEnv = fileURLToPath(new URL('../../.env.local', import.meta.url));
 if (existsSync(rootEnv)) process.loadEnvFile(rootEnv);
 
+// Which commit this build came from and when it was built, shown in the footer so anyone can tell
+// whether the live site has the latest push. Netlify sets COMMIT_REF; locally ask git.
+function commitSha(): string {
+  if (process.env.COMMIT_REF) return process.env.COMMIT_REF.slice(0, 7);
+  try {
+    return execSync('git rev-parse --short=7 HEAD', { stdio: ['ignore', 'pipe', 'ignore'] }).toString().trim();
+  } catch {
+    return 'dev';
+  }
+}
+
 const config: NextConfig = {
+  env: {
+    NEXT_PUBLIC_BUILD_SHA: commitSha(),
+    NEXT_PUBLIC_BUILD_TIME: new Date().toISOString(),
+  },
   transpilePackages: ['@jamlongpai/ui', '@jamlongpai/sim-core', '@jamlongpai/db'],
   // sharp is a native module: load it from node_modules instead of bundling it.
   serverExternalPackages: ['sharp'],

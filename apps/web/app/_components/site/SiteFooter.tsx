@@ -8,6 +8,15 @@ const columns: { title: string; links: Pick<NavItem, 'href' | 'label'>[] }[] = [
   { title: 'เกี่ยวกับ', links: INFO_NAV },
 ];
 
+const BUILD_SHA = process.env.NEXT_PUBLIC_BUILD_SHA ?? 'dev';
+const BUILD_TIME = process.env.NEXT_PUBLIC_BUILD_TIME
+  ? new Date(process.env.NEXT_PUBLIC_BUILD_TIME).toLocaleString('th-TH', {
+      timeZone: 'Asia/Bangkok',
+      dateStyle: 'medium',
+      timeStyle: 'short',
+    })
+  : '';
+
 /** Disclaimer, data credits and links to every section; the same on every page. */
 export function SiteFooter() {
   return (
@@ -46,6 +55,10 @@ export function SiteFooter() {
         <p className="border-[#2E2A25] border-t pt-5 text-[#A39A8B] text-[13px]">
           ข้อมูลตึกและถนน © OpenStreetMap contributors (ODbL) · อาคาร: GISTDA · ความสูงพื้นดินดอยสุเทพและป่าตอง: Copernicus DEM
           (ESA) ระดับพื้นในกรุงเทพฯ เป็นค่าประมาณอย่างง่าย
+        </p>
+        <p className="-mt-6 text-[#7D7468] text-[12px]">
+          เวอร์ชัน <code className="font-mono">{BUILD_SHA}</code>
+          {BUILD_TIME && <> · อัปเดต {BUILD_TIME} น.</>}
         </p>
       </div>
     </footer>

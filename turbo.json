@@ -1,6 +1,6 @@
 {
   "$schema": "https://turbo.build/schema.json",
-  "globalPassThroughEnv": ["GISTDA_API_KEY", "DATABASE_URL", "SUPABASE_SECRET_KEY", "TMD_UID", "TMD_UKEY"],
+  "globalPassThroughEnv": ["GISTDA_API_KEY", "DATABASE_URL", "SUPABASE_SECRET_KEY", "TMD_UID", "TMD_UKEY", "COMMIT_REF"],
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
