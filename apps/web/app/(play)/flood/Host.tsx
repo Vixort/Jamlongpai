@@ -310,6 +310,9 @@ function HostGame() {
 
 // ——— lobby ———
 
+/** Heights of the buildings behind the lobby, from the design; repeated to fill a wide screen. */
+const SKYLINE = [160, 240, 120, 210, 260, 150, 220, 180, 250].flatMap((h, i, a) => [h, a[(i + 4) % a.length] as number]);
+
 function Lobby({
   code,
   origin,
@@ -332,14 +335,31 @@ function Lobby({
   const join = origin ? `${origin.replace(/^https?:\/\//, '')}/join` : '/join';
   return (
     <main className="relative min-h-dvh overflow-hidden bg-[#435367] text-[#fbf8f2]">
-      <div aria-hidden className="absolute inset-x-0 bottom-0 h-40 border-t-4 border-ink bg-[#2f6fae]" />
+      {/* The scene behind the lobby: a city skyline, the flood water, the street the players stand on, rain. */}
+      <div aria-hidden className="pointer-events-none absolute inset-0">
+        <div className="absolute inset-x-0 bottom-[220px] flex h-[260px] items-end gap-4">
+          {SKYLINE.map((h, i) => (
+            <div key={i} className="shrink-0 bg-[#34404f]" style={{ width: 100 + ((i * 37) % 90), height: h }} />
+          ))}
+        </div>
+        <div className="absolute inset-x-0 bottom-[200px] h-[60px] bg-[#2f6fae]" />
+        <div className="absolute inset-x-0 bottom-0 h-[220px] border-ink border-t-4 bg-[#8c8172]" />
+        <div className="absolute inset-x-0 bottom-[216px] h-5 border-ink border-t-4 bg-[repeating-linear-gradient(90deg,#1d1b18_0_6px,transparent_6px_60px)]" />
+        <div className="lobby-rain absolute inset-0 bg-[repeating-linear-gradient(105deg,transparent_0_22px,rgba(255,255,255,0.14)_22px_24px)] bg-[length:60px_240px]" />
+        <style>{`@keyframes lobbyRain{from{background-position:0 0}to{background-position:-60px 240px}}.lobby-rain{animation:lobbyRain .5s linear infinite}@media (prefers-reduced-motion:reduce){.lobby-rain{animation:none}}`}</style>
+      </div>
       <div className="relative mx-auto flex min-h-dvh max-w-[1600px] flex-col gap-8 px-6 py-8 md:px-12">
         <header className="flex flex-wrap items-start justify-between gap-6">
           <div>
             <Link href="/learn" className="text-sm font-semibold text-[#dcebf7] underline">
               ← คลังเกม
             </Link>
-            <h1 className="mt-2 font-display text-5xl font-bold md:text-6xl">น้ำมา!</h1>
+            <h1
+              className="mt-2 font-display text-7xl font-bold leading-[1.1] md:text-[120px]"
+              style={{ WebkitTextStroke: '4px #1d1b18', paintOrder: 'stroke fill', textShadow: '0 8px 0 #1d1b18' }}
+            >
+              น้ำมา!
+            </h1>
             <p className="mt-2 max-w-xl text-lg text-[#dcebf7] md:text-xl">
               วิ่งหนีคลื่น 90 วินาที เก็บของป่วนเพื่อน อุ้มคนแก่ไปโยนขึ้นรถกู้ภัย ใครได้คะแนนมากสุดชนะ
             </p>
@@ -364,7 +384,7 @@ function Lobby({
           </div>
         </header>
 
-        <section aria-label="ผู้เล่นในห้อง" className="flex flex-1 flex-wrap items-end gap-4">
+        <section aria-label="ผู้เล่นในห้อง" className="flex flex-1 flex-wrap items-end gap-4 pb-28">
           {seats.map((s, i) => (
             <div key={s.pid} className="flex flex-col items-center gap-1">
               <span
@@ -385,7 +405,7 @@ function Lobby({
             </div>
           ))}
           {seats.length === 0 && (
-            <p className="w-full pb-24 text-center text-xl text-[#dcebf7]">รอเพื่อนเข้าห้อง หรือเพิ่มบอตเพื่อลองเล่น</p>
+            <p className="w-full pb-40 text-center text-xl text-[#dcebf7]">รอเพื่อนเข้าห้อง หรือเพิ่มบอตเพื่อลองเล่น</p>
           )}
         </section>
 
