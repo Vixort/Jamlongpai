@@ -8,7 +8,8 @@ const body = IBM_Plex_Sans_Thai_Looped({
   weight: ['400', '500', '600'],
   variable: '--font-body',
 });
-const num = IBM_Plex_Mono({ subsets: ['latin'], weight: ['500'], variable: '--font-num' });
+// Only numbers use it, so it isn't worth a preload ahead of the Thai fonts.
+const num = IBM_Plex_Mono({ subsets: ['latin'], weight: ['500'], variable: '--font-num', preload: false });
 
 export const metadata: Metadata = {
   title: 'จำลองภัย — เรียนรู้ภัยพิบัติผ่านแบบจำลองเมือง',

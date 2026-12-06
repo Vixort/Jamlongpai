@@ -3,9 +3,10 @@
 import { randomBytes } from 'node:crypto';
 import { getDb, hazardType, news } from '@jamlongpai/db';
 import { and, eq, ne } from 'drizzle-orm';
-import { revalidatePath } from 'next/cache';
+import { revalidatePath, updateTag } from 'next/cache';
 import { redirect } from 'next/navigation';
 import { getCurrentUser } from '../auth/session';
+import { NEWS_TAG } from '../content';
 import { photoBySrc } from '../photos';
 import { PhotoError } from '../reports/photos';
 import { UUID } from '../reports/queries';
@@ -31,6 +32,7 @@ async function editor() {
 }
 
 function refreshPublic() {
+  updateTag(NEWS_TAG);
   revalidatePath('/news');
   // "Read more" at the end of every story lists the newest ones.
   revalidatePath('/(site)/news/[slug]', 'page');

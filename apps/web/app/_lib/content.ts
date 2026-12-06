@@ -2,6 +2,7 @@ import 'server-only';
 import { getDb, hazardEvents, news } from '@jamlongpai/db';
 import { EVENTS, type EventEntry } from '@jamlongpai/db/events';
 import { and, desc, eq, lte } from 'drizzle-orm';
+import { unstable_cache } from 'next/cache';
 import { cache } from 'react';
 import { type HazardEvent, look } from '../_home/content';
 import { type Article, type Inline, parseArticle, parseInline, plainText } from './article';
@@ -56,13 +57,28 @@ export function toNews(r: typeof news.$inferSelect): NewsItem {
   };
 }
 
+/** Tag of the cached news lists; the editor's actions expire it with `updateTag`. */
+export const NEWS_TAG = 'news';
+
+// Kept across requests (the database is in Tokyo, the site's functions are not, so every query costs
+// a long round trip). Dates come back from the cache as strings, so they are turned back here.
+const cachedNews = unstable_cache(
+  async (limit: number): Promise<NewsItem[]> => {
+    const rows = await getDb().select().from(news).where(visible()).orderBy(desc(news.publishedAt)).limit(limit);
+    return rows.map(toNews);
+  },
+  ['news-list'],
+  { tags: [NEWS_TAG], revalidate: CONTENT_REVALIDATE },
+);
+
 /** Published news, newest first. */
 export const listNews = cache(
   (limit = 50): Promise<NewsItem[]> =>
-    orElse('news', async () => {
-      const rows = await getDb().select().from(news).where(visible()).orderBy(desc(news.publishedAt)).limit(limit);
-      return rows.map(toNews);
-    }, []),
+    orElse(
+      'news',
+      async () => (await cachedNews(limit)).map((n) => ({ ...n, publishedAt: new Date(n.publishedAt) })),
+      [],
+    ),
 );
 
 /** One published news item, or null. */
@@ -82,29 +98,34 @@ export const getNews = cache(
     ),
 );
 
-/** Every real event of /history, newest first. */
+/** Every real event of /history, newest first. Only the seed writes this table, so it is kept across
+ * requests for the usual 5 minutes. */
 export const listHistory = cache(
   (): Promise<EventEntry[]> =>
     orElse(
       'hazard events',
-      async () => {
-        const rows = await getDb().select().from(hazardEvents).orderBy(desc(hazardEvents.startedOn));
-        const entries = rows.flatMap((r) =>
-          r.details
-            ? {
-                ...r.details,
-                slug: r.slug,
-                hazard: r.hazard,
-                year: r.yearLabel,
-                startedOn: r.startedOn ?? '',
-                place: r.placeName ?? '',
-                title: r.title,
-                summary: r.summary,
-              }
-            : [],
-        );
-        return entries.length ? entries : EVENTS;
-      },
+      unstable_cache(
+        async () => {
+          const rows = await getDb().select().from(hazardEvents).orderBy(desc(hazardEvents.startedOn));
+          const entries = rows.flatMap((r) =>
+            r.details
+              ? {
+                  ...r.details,
+                  slug: r.slug,
+                  hazard: r.hazard,
+                  year: r.yearLabel,
+                  startedOn: r.startedOn ?? '',
+                  place: r.placeName ?? '',
+                  title: r.title,
+                  summary: r.summary,
+                }
+              : [],
+          );
+          return entries.length ? entries : EVENTS;
+        },
+        ['hazard-events'],
+        { revalidate: CONTENT_REVALIDATE },
+      ),
       EVENTS,
     ),
 );

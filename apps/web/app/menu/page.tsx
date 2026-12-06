@@ -199,8 +199,10 @@ async function MyReports({ userId }: { userId: string }) {
  * rhythm instead of one long cream sheet. Visitors who aren't signed in get the landing page at `/`.
  */
 export default async function MenuPage() {
+  // The public content doesn't wait for the session check: both start at once.
+  const content = Promise.all([listNews(3), listFeaturedEvents()]);
   const me = await requireUser('/menu');
-  const [news, events] = await Promise.all([listNews(3), listFeaturedEvents()]);
+  const [news, events] = await content;
   const day = dayNumber();
   return (
     <>

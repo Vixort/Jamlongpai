@@ -3,8 +3,8 @@ import { cookieOptions, SESSION_COOKIE } from './app/_lib/auth/cookie';
 
 /**
  * A quick check before member pages: no session cookie means straight to sign-in. It only looks for
- * the cookie (no database here, this runs on every page and prefetch); the pages themselves check the
- * session for real with `requireUser`. It also renews the cookie, so an active person stays signed in,
+ * the cookie (no database here, it runs on every member page and prefetch); the pages themselves check
+ * the session for real with `requireUser`. It also renews the cookie, so an active person stays signed in,
  * and sends signed-in visitors from the landing page (`/`) to `/menu`.
  */
 const MEMBER = ['/menu', '/report', '/reports', '/account', '/admin'];
@@ -28,6 +28,8 @@ export function proxy(req: NextRequest) {
 }
 
 export const config = {
-  // Pages only: not the API, Next's own files, or anything with a file extension (city data, textures).
-  matcher: ['/((?!api|_next/|.*\\.[a-z0-9]+$).*)'],
+  // Only `/` and the member pages. Public pages (learn, news, history, weather…) and their prefetches
+  // skip the proxy entirely, so the CDN can answer them from cache without starting any function.
+  // Their header learns who is signed in from /api/me instead. Keep this list in step with MEMBER.
+  matcher: ['/', '/menu/:path*', '/report/:path*', '/reports/:path*', '/account/:path*', '/admin/:path*'],
 };
