@@ -3,12 +3,11 @@
 import { getDb, riskReports, users } from '@jamlongpai/db';
 import { and, eq, isNotNull, or, sql } from 'drizzle-orm';
 import { revalidatePath } from 'next/cache';
-import { headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { deletePhoto } from '../reports/photos';
 import { releaseMerged } from '../reports/queries';
 import { burnTime, hashPassword, needsRehash, verifyPassword } from './password';
-import { blocked, clear, hit, waitText } from './rate-limit';
+import { blocked, clear, clientIp, hit, waitText } from './rate-limit';
 import { endOtherSessions, endSession, endSessionById, getCurrentUser, startSession } from './session';
 import {
   cleanDisplayName,
@@ -29,13 +28,9 @@ export interface FormState {
   ok?: string;
 }
 
-async function clientIp(): Promise<string> {
-  const h = await headers();
-  return h.get('x-forwarded-for')?.split(',')[0]?.trim() || h.get('x-real-ip') || 'local';
-}
-
 const LOGIN_FAILS_PER_ACCOUNT = 10;
 const LOGIN_FAILS_PER_IP = 30;
+const LOGIN_TRIES_PER_IP = 60;
 const LOGIN_WINDOW = 15 * 60;
 
 export async function signup(_: FormState, form: FormData): Promise<FormState> {
@@ -54,7 +49,7 @@ export async function signup(_: FormState, form: FormData): Promise<FormState> {
   if (form.get('terms') !== 'on') fields.terms = 'ต้องยอมรับนโยบายความเป็นส่วนตัวและข้อตกลงก่อนสมัคร';
   if (Object.keys(fields).length) return { fields, values };
 
-  const wait = hit(`signup:${await clientIp()}`, 5, 60 * 60);
+  const wait = await hit(`signup:${await clientIp()}`, 5, 60 * 60);
   if (wait) return { error: `สมัครจากเครื่องนี้หลายครั้งเกินไป ลองใหม่ใน ${waitText(wait)}`, values };
 
   const db = getDb();
@@ -98,7 +93,12 @@ export async function login(_: FormState, form: FormData): Promise<FormState> {
   const ip = await clientIp();
   const accountKey = `login:acct:${identifier}`;
   const ipKey = `login:ip:${ip}`;
-  const wait = blocked(accountKey, LOGIN_FAILS_PER_ACCOUNT) || blocked(ipKey, LOGIN_FAILS_PER_IP);
+  // Every try counts toward a wide cap per address (stops floods of any kind); only wrong passwords count
+  // toward the tighter ones.
+  const wait =
+    (await hit(`login:any:${ip}`, LOGIN_TRIES_PER_IP, LOGIN_WINDOW)) ||
+    (await blocked(accountKey, LOGIN_FAILS_PER_ACCOUNT, LOGIN_WINDOW)) ||
+    (await blocked(ipKey, LOGIN_FAILS_PER_IP, LOGIN_WINDOW));
   if (wait) return { error: `ลองผิดหลายครั้งเกินไป รอ ${waitText(wait)} แล้วลองใหม่`, values };
 
   const db = getDb();
@@ -113,12 +113,14 @@ export async function login(_: FormState, form: FormData): Promise<FormState> {
   if (user?.passwordHash) ok = await verifyPassword(password, user.passwordHash);
   else await burnTime(password);
   if (!user || !ok) {
-    hit(accountKey, LOGIN_FAILS_PER_ACCOUNT, LOGIN_WINDOW);
-    hit(ipKey, LOGIN_FAILS_PER_IP, LOGIN_WINDOW);
+    await Promise.all([
+      hit(accountKey, LOGIN_FAILS_PER_ACCOUNT, LOGIN_WINDOW),
+      hit(ipKey, LOGIN_FAILS_PER_IP, LOGIN_WINDOW),
+    ]);
     // One message for both cases, so the form doesn't reveal which accounts exist.
     return { error: 'ชื่อผู้ใช้/อีเมล หรือรหัสผ่านไม่ถูกต้อง', values };
   }
-  clear(accountKey);
+  await clear(accountKey);
   if (user.passwordHash && needsRehash(user.passwordHash))
     await db
       .update(users)
@@ -157,7 +159,7 @@ export async function changePassword(_: FormState, form: FormData): Promise<Form
   if (p) return { fields: { password: p } };
   if (next === current) return { fields: { password: 'รหัสผ่านใหม่ต้องไม่ซ้ำกับรหัสเดิม' } };
 
-  const wait = hit(`pw:${me.id}`, 10, LOGIN_WINDOW);
+  const wait = await hit(`pw:${me.id}`, 10, LOGIN_WINDOW);
   if (wait) return { error: `ลองหลายครั้งเกินไป รอ ${waitText(wait)}` };
   const db = getDb();
   const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, me.id));
@@ -192,7 +194,7 @@ export async function deleteAccount(_: FormState, form: FormData): Promise<FormS
       .toLowerCase() !== me.username
   )
     return { fields: { confirm: `พิมพ์ชื่อผู้ใช้ ${me.username} เพื่อยืนยัน` } };
-  const wait = hit(`pw:${me.id}`, 10, LOGIN_WINDOW);
+  const wait = await hit(`pw:${me.id}`, 10, LOGIN_WINDOW);
   if (wait) return { error: `ลองหลายครั้งเกินไป รอ ${waitText(wait)}` };
   const db = getDb();
   const [row] = await db.select({ hash: users.passwordHash }).from(users).where(eq(users.id, me.id));

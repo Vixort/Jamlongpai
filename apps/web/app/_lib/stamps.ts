@@ -51,7 +51,7 @@ export function earnStamp(id: string) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ id }),
   })
-    .then((r) => (r.status === 400 ? null : r.json()))
+    .then((r) => (r.ok ? r.json() : null))
     .then((j) => j && set(fromServer(j)))
     .catch(() => {});
 }

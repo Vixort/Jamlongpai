@@ -95,6 +95,9 @@ export async function createReport(_: ReportFormState, form: FormData): Promise<
   if (!me) redirect('/login?next=/report');
 
   const { fields, values, category, detail, depthCm, observedAt } = readFields(form);
+  // Before any database work or photo resizing: a flood of submissions stops here.
+  const tooMany = await hit(`report:${me.id}`, 10, 60 * 60);
+  if (tooMany) return { error: `ส่งรายงานถี่เกินไป ลองใหม่ใน ${waitText(tooMany)}`, values };
   const lon = Number(form.get('lon'));
   const lat = Number(form.get('lat'));
   if (!Number.isFinite(lon) || !Number.isFinite(lat)) return { error: 'แตะแผนที่เพื่อปักหมุดก่อน', values };
@@ -178,6 +181,8 @@ export async function createReport(_: ReportFormState, form: FormData): Promise<
 export async function updateReport(_: ReportFormState, form: FormData): Promise<ReportFormState> {
   const me = await getCurrentUser();
   if (!me) redirect('/login?next=/reports/mine');
+  const tooMany = await hit(`report-edit:${me.id}`, 20, 60 * 60);
+  if (tooMany) return { error: `แก้ไขถี่เกินไป ลองใหม่ใน ${waitText(tooMany)}` };
   const id = String(form.get('id') ?? '');
   if (!UUID.test(id)) return { error: 'ไม่พบรายงานนี้' };
   const db = getDb();
@@ -240,7 +245,7 @@ export async function confirmReport(id: string): Promise<{ count?: number; error
   if (!UUID.test(id)) return { error: 'ไม่พบรายงานนี้' };
   const until = await suspendedUntil(me.id);
   if (until) return { error: suspendedText(until) };
-  const wait = hit(`confirm:${me.id}`, 60, 60 * 60);
+  const wait = await hit(`confirm:${me.id}`, 60, 60 * 60);
   if (wait) return { error: `กดยืนยันถี่เกินไป ลองใหม่ใน ${waitText(wait)}` };
   const db = getDb();
   const result = await db.transaction(async (tx) => {

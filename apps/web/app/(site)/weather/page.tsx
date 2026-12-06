@@ -14,8 +14,9 @@ export const metadata: Metadata = {
   description: 'ฝน น้ำขัง ฝุ่น PM2.5 และความร้อนในกรุงเทพฯ ตอนนี้ จากกรมอุตุนิยมวิทยา ThaiWater และกรมควบคุมมลพิษ พร้อมสิ่งที่ควรทำ',
 };
 
-// Rendered per visit; each source is kept in memory for 10–20 minutes (see _lib/weather/cache.ts).
-export const dynamic = 'force-dynamic';
+// Rebuilt at most every 10 minutes and served from the CDN in between, so a burst of visitors costs one
+// render, not one per visit. Each source is also kept in memory for 10–20 minutes (see _lib/weather/cache.ts).
+export const revalidate = 600;
 
 const TZ = 'Asia/Bangkok';
 const dayLong = (d: Date) =>

@@ -60,9 +60,12 @@ export async function cached<T>(key: string, ttlMs: number, load: () => Promise<
   return { data: s.data as T, at: s.at, failed: Boolean(s.failedAt) };
 }
 
-/** fetch with a timeout and a plain error on a bad status. */
+/**
+ * fetch with a timeout and a plain error on a bad status. No `cache` option: Next's default does not
+ * keep the answer, and unlike `no-store` it lets /weather be rebuilt on a timer and served from the CDN.
+ */
 export async function get(url: string, init: RequestInit = {}, timeoutMs = 12_000): Promise<Response> {
-  const res = await fetch(url, { ...init, cache: 'no-store', signal: AbortSignal.timeout(timeoutMs) });
+  const res = await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   if (!res.ok) throw new Error(`${new URL(url).host} answered ${res.status}`);
   return res;
 }

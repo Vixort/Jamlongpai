@@ -27,7 +27,7 @@ export async function saveFloodRound(input: RoundIn): Promise<{ ok: boolean }> {
     const me = await getCurrentUser();
     if (!me) return { ok: false };
     // A round lasts 90 seconds; more than a few a minute is not a real game.
-    if (hit(`flood-round:${me.id}`, 6, 60)) return { ok: false };
+    if (await hit(`flood-round:${me.id}`, 6, 60)) return { ok: false };
     const list = Array.isArray(input?.results) ? input.results.slice(0, MAX_PLAYERS) : [];
     if (!list.length) return { ok: false };
     const results: RoundPlayer[] = list.map((r, i) => {

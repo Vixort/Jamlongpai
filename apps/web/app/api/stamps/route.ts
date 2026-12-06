@@ -1,5 +1,6 @@
 import { getDb, userStamps } from '@jamlongpai/db';
 import { asc, eq } from 'drizzle-orm';
+import { hit } from '../../_lib/auth/rate-limit';
 import { getCurrentUser } from '../../_lib/auth/session';
 import { STAMPS } from '../../_lib/games';
 
@@ -29,6 +30,10 @@ export async function GET() {
 export async function POST(req: Request) {
   const me = await getCurrentUser();
   if (!me) return Response.json({ signedIn: false, stamps: [] }, { status: 401, headers: noStore });
+  // A game gives a few stamps at most; dozens a minute is a script.
+  const wait = await hit(`stamp:${me.id}`, 30, 60);
+  if (wait)
+    return Response.json({ error: 'too many' }, { status: 429, headers: { ...noStore, 'Retry-After': String(wait) } });
   const body = (await req.json().catch(() => null)) as { id?: unknown } | null;
   const id = typeof body?.id === 'string' ? body.id : '';
   if (!KNOWN.has(id)) return Response.json({ error: 'unknown stamp' }, { status: 400, headers: noStore });

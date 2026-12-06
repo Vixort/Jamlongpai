@@ -13,18 +13,27 @@ export interface Me {
 export type MeState = Me | null | undefined;
 
 // Shared by every header and drawer on the page, so one navigation asks once.
-let last: { path: string; p: Promise<Me | null> } | undefined;
+let last: { path: string; at: number; p: Promise<Me | null> } | undefined;
 let known: MeState;
 
+// An answer is reused across page changes for a minute, so clicking around costs no server call.
+// Leaving a page where someone signs in, signs up or changes their account always asks again.
+const FRESH_MS = 60_000;
+const AUTH_PAGES = /^\/(login|signup|account)(\/|$)/;
+
 function ask(path: string): Promise<Me | null> {
-  if (last?.path !== path)
-    last = {
-      path,
-      p: fetch('/api/me', { cache: 'no-store' })
-        .then((r) => (r.ok ? r.json() : { user: null }))
-        .then((j: { user: Me | null }) => (known = j.user))
-        .catch(() => (known = null)),
-    };
+  if (last && Date.now() - last.at <= FRESH_MS && (last.path === path || !AUTH_PAGES.test(last.path))) {
+    last.path = path;
+    return last.p;
+  }
+  last = {
+    path,
+    at: Date.now(),
+    p: fetch('/api/me', { cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : { user: null }))
+      .then((j: { user: Me | null }) => (known = j.user))
+      .catch(() => (known = null)),
+  };
   return last.p;
 }
 
@@ -41,7 +50,7 @@ export function refreshMe() {
   window.dispatchEvent(new Event('jlp:me-changed'));
 }
 
-/** The signed-in person. Asked again on each page change, so signing in or out shows straight away. */
+/** The signed-in person. Asked again after a minute, or on leaving a sign-in or account page. */
 export function useMe(): MeState {
   const pathname = usePathname();
   const [me, setMe] = useState<MeState>(known);
