@@ -4,7 +4,7 @@ import { BULL, SAVE } from '../sim';
 
 /**
  * The Play of the Game. It always goes to 1st place, and is not found in the round: it is one of
- * four ready-made scenes, drawn at random. This file has no three.js, so the game can import it.
+ * four ready-made scenes, taken in turn from a shuffled bag. This file has no three.js, so the game can import it.
  */
 export const SCENES = [1, 2, 3, 4] as const;
 export type SceneId = (typeof SCENES)[number];
@@ -35,7 +35,35 @@ export const worth = (m: Moment) =>
 
 export const isScene = (v: unknown): v is SceneId => SCENES.includes(Number(v) as SceneId);
 
-/** The winner's Play of the Game, in a random scene unless one is asked for. Null with no players. */
+const BAG = 'flood-potg-bag';
+let memBag: SceneId[] = [];
+
+/**
+ * The next scene, drawn from a shuffled bag so every scene plays once before any repeats (a plain
+ * random draw kept showing the same one). The bag lives in localStorage so it carries over reloads.
+ */
+export function nextScene(): SceneId {
+  let bag = memBag;
+  try {
+    const saved = JSON.parse(localStorage.getItem(BAG) ?? '[]');
+    if (Array.isArray(saved)) bag = saved.filter(isScene);
+  } catch {}
+  if (!bag.length) {
+    bag = [...SCENES];
+    for (let i = bag.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [bag[i], bag[j]] = [bag[j] as SceneId, bag[i] as SceneId];
+    }
+  }
+  const [next, ...rest] = bag as [SceneId, ...SceneId[]];
+  memBag = rest;
+  try {
+    localStorage.setItem(BAG, JSON.stringify(rest));
+  } catch {}
+  return next;
+}
+
+/** The winner's Play of the Game, in the next scene from the bag unless one is asked for. Null with no players. */
 export function pickPotg(moments: Moment[], results: Result[], scene?: SceneId): Hl | null {
   const r = results.find((x) => x.rank === 1) ?? results[0];
   if (!r) return null;
@@ -47,7 +75,7 @@ export function pickPotg(moments: Moment[], results: Result[], scene?: SceneId):
     look: r.look,
     color: r.color,
     rank: r.rank,
-    scene: scene ?? (SCENES[Math.floor(Math.random() * SCENES.length)] as SceneId),
+    scene: scene ?? nextScene(),
     bull: m?.bull ?? false,
     air: m?.air ?? false,
     late: m?.late ?? false,

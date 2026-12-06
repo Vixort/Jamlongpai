@@ -225,7 +225,7 @@ function HostGame() {
     (s: FloodSim, shots: Shots) => {
       const res = s.results();
       setResults(res);
-      // The Play of the Game goes to 1st place in a random scene; `?potg=1`–`4` on the page picks one.
+      // The Play of the Game goes to 1st place, each scene in turn from a shuffled bag; `?potg=1`–`4` on the page picks one.
       const ask = new URLSearchParams(window.location.search).get('potg');
       const hl = pickPotg(s.moments, res, isScene(ask) ? (Number(ask) as SceneId) : undefined);
       setReel(hl ? { hl, freeze: shots.get(hl.id) } : null);
