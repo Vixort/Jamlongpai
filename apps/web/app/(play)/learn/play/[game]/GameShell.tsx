@@ -2,7 +2,9 @@
 
 import Link from 'next/link';
 import type { ReactNode } from 'react';
+import { SignInForStamps } from '../../../../_components/games/SignInForStamps';
 import { Stamp, type StampArt } from '../../../../_components/games/Stamp';
+import { useStampBag } from '../../../../_lib/stamps';
 
 /** A game fills the screen: no site header, only a way out and whatever the game keeps at the top. */
 export function GameShell({ className, top, children }: { className: string; top: ReactNode; children: ReactNode }) {
@@ -38,11 +40,15 @@ export const GameName = ({ children }: { children: ReactNode }) => (
 );
 
 /** The stamp just earned, landing on the page. */
-export const NewStamp = ({ stamp, className = 'h-[224px] w-[168px]' }: { stamp: StampArt; className?: string }) => (
-  <div className="jlp-stamped flex-none">
-    <Stamp stamp={stamp} className={`-rotate-3 ${className}`} />
-  </div>
-);
+export function NewStamp({ stamp, className = 'h-[224px] w-[168px]' }: { stamp: StampArt; className?: string }) {
+  // Signed out, no stamp is earned, so none is shown.
+  if (!useStampBag().signedIn) return null;
+  return (
+    <div className="jlp-stamped flex-none">
+      <Stamp stamp={stamp} className={`-rotate-3 ${className}`} />
+    </div>
+  );
+}
 
 /** The two ways on from a finished game. `dark`: on a dark background. */
 export function EndButtons({ onAgain, again, dark = true }: { onAgain: () => void; again: string; dark?: boolean }) {
@@ -67,12 +73,17 @@ export function EndButtons({ onAgain, again, dark = true }: { onAgain: () => voi
   );
 }
 
-/** "You got the stamp", with the way to the bag it went into. */
-export const GotStamp = ({ stamp, className = '' }: { stamp: StampArt; className?: string }) => (
-  <p className={className}>
-    ได้แสตมป์ "{stamp.name}"{' '}
-    <Link href="/stamps" className="inline-flex min-h-11 items-center font-semibold text-inherit underline">
-      ดูในกระเป๋า
-    </Link>
-  </p>
-);
+/** "You got the stamp", with the way to the bag it went into. Signed out: the way to sign in instead. */
+export function GotStamp({ stamp, className = '' }: { stamp: StampArt; className?: string }) {
+  const { signedIn } = useStampBag();
+  if (signedIn === undefined) return null;
+  if (!signedIn) return <SignInForStamps className={className} />;
+  return (
+    <p className={className}>
+      ได้แสตมป์ "{stamp.name}"{' '}
+      <Link href="/stamps" className="inline-flex min-h-11 items-center font-semibold text-inherit underline">
+        ดูในกระเป๋า
+      </Link>
+    </p>
+  );
+}

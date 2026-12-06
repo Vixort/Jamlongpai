@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import { useEffect, useRef } from 'react';
+import { SignInForStamps } from '../../_components/games/SignInForStamps';
 import { STAMPS } from '../../_lib/games';
-import { earnStamp } from '../../_lib/stamps';
+import { earnStamp, useStampBag } from '../../_lib/stamps';
 import { type Drill, LEVEL_LABEL, type Level, levelOf, maxPoints, SCORE_LABEL, type Score } from '../_lib/drills';
 import { ChoiceResult, VERDICT, type WalkResult } from './DrillPanel';
 
@@ -41,6 +42,7 @@ export function DrillDebrief({
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), []);
   // Finishing a drill earns its own stamp, whatever the result.
+  const { signedIn } = useStampBag();
   useEffect(() => earnStamp(drill.id), [drill.id]);
 
   const max = maxPoints(drill);
@@ -177,12 +179,21 @@ export function DrillDebrief({
           >
             {EXPLORE[drill.hazard]}
           </Link>
-          <Link
-            href="/stamps"
-            className="flex min-h-12 items-center px-2 font-bold text-[16px] text-primary underline hover:text-primary-strong"
-          >
-            ได้แสตมป์ "{STAMPS.find((x) => x.id === drill.id)?.name}" ดูในกระเป๋า
-          </Link>
+          {signedIn ? (
+            <Link
+              href="/stamps"
+              className="flex min-h-12 items-center px-2 font-bold text-[16px] text-primary underline hover:text-primary-strong"
+            >
+              ได้แสตมป์ "{STAMPS.find((x) => x.id === drill.id)?.name}" ดูในกระเป๋า
+            </Link>
+          ) : (
+            signedIn === false && (
+              <SignInForStamps
+                className="px-2 font-bold text-[16px] text-primary"
+                link="underline hover:text-primary-strong"
+              />
+            )
+          )}
         </div>
       </article>
     </div>

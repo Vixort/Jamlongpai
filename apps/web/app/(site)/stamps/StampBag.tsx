@@ -1,10 +1,11 @@
 'use client';
 
 import Link from 'next/link';
+import { SignInForStamps } from '../../_components/games/SignInForStamps';
 import type { StampArt } from '../../_components/games/Stamp';
 import { StampPlace } from '../../_components/games/StampPlace';
 import { SHEETS, type StampInfo } from '../../_lib/games';
-import { useStamps } from '../../_lib/stamps';
+import { useStampBag } from '../../_lib/stamps';
 
 /** The width one stamp needs. Sheets grow from this, so on a wide screen every stamp lines up in seven columns. */
 const CELL = 180;
@@ -12,7 +13,7 @@ const room = (cells: number) => ({ flex: `${cells} 1 ${cells * CELL}px` });
 
 /** Every stamp there is, on one coloured sheet per disaster. */
 export function StampBag({ stamps }: { stamps: (Omit<StampInfo, 'photo'> & StampArt)[] }) {
-  const have = useStamps();
+  const { have, signedIn } = useStampBag();
   const count = stamps.filter((s) => have.has(s.id)).length;
   const next = stamps.find((s) => !have.has(s.id));
   return (
@@ -23,7 +24,9 @@ export function StampBag({ stamps }: { stamps: (Omit<StampInfo, 'photo'> & Stamp
           <span className="text-[96px] xl:text-[112px]">{count}</span>
           <span className="text-[28px] xl:text-[32px]"> จาก {stamps.length} ดวง</span>
         </p>
-        {next ? (
+        {signedIn === false ? (
+          <SignInForStamps className="text-[19px]" />
+        ) : next ? (
           <Link
             href={next.href}
             className="flex min-h-14 items-center rounded-xl bg-primary px-6 font-semibold text-[18px] text-white no-underline hover:bg-primary-strong"

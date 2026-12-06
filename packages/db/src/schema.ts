@@ -353,6 +353,22 @@ export const gameRounds = pgTable(
   (t) => [index('game_rounds_game_idx').on(t.game, t.createdAt), index('game_rounds_host_idx').on(t.hostId)],
 );
 
+/** Stamps from finishing games and drills. Only signed-in people collect them; one row per stamp. */
+export const userStamps = pgTable(
+  'user_stamps',
+  {
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    /** The game's or drill's id, e.g. rumor or home-dindaeng. */
+    stampId: text('stamp_id').notNull(),
+    /** The day it was first earned, Bangkok time. */
+    earnedOn: date('earned_on').notNull(),
+    createdAt: created(),
+  },
+  (t) => [primaryKey({ columns: [t.userId, t.stampId] })],
+);
+
 export type GameRound = typeof gameRounds.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
