@@ -28,6 +28,8 @@ import {
   type Welcome,
 } from '../flood/_game/protocol';
 import { type Input, NO_INPUT } from '../flood/_game/sim';
+import { HighlightSave } from './HighlightSave';
+import { WaitRoom } from './WaitRoom';
 
 type Step = 'look' | 'wait' | 'play' | 'over';
 
@@ -59,6 +61,9 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
   const [res, setRes] = useState<ResMsg | null>(null);
   const [net, setNet] = useState('');
   const [inRoom, setInRoom] = useState(false);
+  const [color, setColor] = useState<string | null>(null);
+  /** The highlight screen was left, so the results show. */
+  const [hlSeen, setHlSeen] = useState(false);
   const pid = useRef('');
   const rt = useRef<Realtime | null>(null);
   const lobby = useRef<Channel | null>(null);
@@ -114,6 +119,16 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
     return () => clearInterval(t);
   }, [step]);
 
+  // Once the buttons are open, tell the big screen until it has heard: the round waits for every phone.
+  const heard = st?.rdy === true;
+  useEffect(() => {
+    if (step !== 'play' || heard) return;
+    const rd = () => mine.current?.send('rd', {});
+    rd();
+    const t = setInterval(rd, 1000);
+    return () => clearInterval(t);
+  }, [step, heard]);
+
   useEffect(
     () => () => {
       lobby.current?.send('bye', { pid: pid.current });
@@ -150,6 +165,7 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
           if (o.ok) {
             welcomed.current = true;
             setInRoom(true);
+            if (typeof o.color === 'string' && /^#[0-9a-f]{6}$/i.test(o.color)) setColor(o.color);
             setError('');
           } else {
             onLeaveRef.current(o.why ?? 'เข้าห้องไม่ได้');
@@ -173,6 +189,7 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
       }
       if (event === 'res') {
         setRes(payload as ResMsg);
+        setHlSeen(false);
         goStep('over');
       }
     });
@@ -199,6 +216,8 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
     return (
       <Controller st={st} send={(i) => mine.current?.send('in', i)} net={net} name={cleanName(name)} look={look} />
     );
+  if (step === 'over' && res?.hl && res.hl.pid === pid.current && !hlSeen)
+    return <HighlightSave hl={res.hl} onDone={() => setHlSeen(true)} />;
   if (step === 'over' && res && look)
     return (
       <ResultStep
@@ -215,22 +234,18 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
         onLook={() => goStep('look')}
       />
     );
+  if (!look) return <Shell>{null}</Shell>;
   return (
-    <Shell>
-      <div className="flex flex-1 flex-col items-center justify-center gap-4 px-6 text-center">
-        {look && <Figure look={look} pose="idle" height={220} />}
-        <h1 className="font-display text-3xl font-bold">{inRoom ? 'เข้าห้องแล้ว!' : 'กำลังเข้าห้อง…'}</h1>
-        <p className="text-lg">
-          ห้อง <b className="font-mono">{code}</b>
-          {room ? ` · ผู้เล่น ${room.n} คน` : ''}
-        </p>
-        <p className="text-ink-2">{net || 'ดูจอใหญ่ รอโฮสต์กดเริ่มเกม หมุนมือถือเป็นแนวนอนไว้ได้เลย'}</p>
-        {error && <p className="font-semibold text-alert">{error}</p>}
-        <button type="button" onClick={() => goStep('look')} className="cursor-pointer underline">
-          เปลี่ยนชุดตัวละคร
-        </button>
-      </div>
-    </Shell>
+    <WaitRoom
+      code={code}
+      name={cleanName(name)}
+      color={inRoom ? color : null}
+      look={look}
+      n={room?.n ?? null}
+      status={net || (inRoom ? 'รอโฮสต์กดเริ่มเกม ระหว่างนี้ดูวิธีเล่นก่อน' : 'กำลังเข้าห้อง…')}
+      error={error}
+      onLook={() => goStep('look')}
+    />
   );
 }
 
@@ -507,7 +522,7 @@ function Controller({
         <div className="flex items-center gap-2.5">
           <span
             className="rounded-xl border-[3px] border-[#fbf8f2] px-3 font-display text-lg font-bold"
-            style={{ background: look?.shirt }}
+            style={{ background: st?.color ?? look?.shirt, color: st ? '#1d1b18' : undefined }}
           >
             {name}
           </span>
@@ -654,8 +669,8 @@ function ResultStep({
         </div>
         <div className="absolute inset-x-0 bottom-0 h-7 border-t-[3px] border-[#fbf8f2] bg-[#2f6fae]/85" />
         <span
-          className="absolute left-4 top-4 rounded-xl border-[3px] border-ink px-3 font-display text-lg font-bold text-white"
-          style={{ background: look.shirt }}
+          className="absolute left-4 top-4 rounded-xl border-[3px] border-ink px-3 font-display text-lg font-bold text-ink"
+          style={{ background: me.color }}
         >
           {me.name}
         </span>

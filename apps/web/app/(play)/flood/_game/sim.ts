@@ -1,5 +1,5 @@
 import { ITEM_KINDS, ITEMS, type ItemKind } from './items';
-import type { Look } from './look';
+import { type Look, PLAYER_COLORS } from './look';
 
 /**
  * One round of "น้ำมา!": the rules, with no drawing and no network. The big screen runs it and draws
@@ -24,6 +24,8 @@ const THROW_G = 1800;
 const SPEED = 300;
 const CARRY_SPEED = 235;
 const JUMP_V = 930;
+/** The sideways push of a leap while aiming. */
+const LEAP = 620;
 /** Player body: x is the middle, y the feet. */
 export const PW = 44;
 export const PH = 130;
@@ -33,6 +35,8 @@ export const SAVE = 200;
 export const BULL = 50;
 export const SURVIVE = 100;
 export const CAUGHT = 50;
+/** Lost when a thrown elder misses the truck. */
+export const MISS = 50;
 
 export interface Input {
   l: boolean;
@@ -52,6 +56,8 @@ export interface Stats {
   caught: number;
   hits: number;
   slips: number;
+  /** Thrown elders that missed the truck. */
+  misses: number;
   /** How many times each item was used. */
   used: Partial<Record<ItemKind, number>>;
 }
@@ -60,6 +66,8 @@ export interface Player {
   id: string;
   name: string;
   look: Look;
+  /** The player's own colour on the big screen: name tag, ring, aiming line. No two players share one. */
+  color: string;
   bot: boolean;
   x: number;
   y: number;
@@ -98,7 +106,27 @@ export interface Elder {
   y: number;
   state: 'wait' | 'fly';
   /** A throw is worked out on the screen, so the truck, which drives along with the camera, stays put. */
-  fly?: { x0: number; y0: number; vx: number; vy: number; t: number; by: string };
+  fly?: { x0: number; y0: number; vx: number; vy: number; t: number; by: string; air: boolean };
+}
+
+/** A save worth showing again at the end: the highlight reel picks from these. */
+export interface Moment {
+  /** The elder's id, which is also the `throw` event's id. */
+  id: number;
+  /** Round time of the landing. */
+  t: number;
+  by: string;
+  bull: boolean;
+  /** Thrown in the air (a jump shot). */
+  air: boolean;
+  /** Thrown as the truck was already driving off. */
+  late: boolean;
+  /** How far the elder flew, in pixels. */
+  far: number;
+  /** Which way the throw went: 1 right, −1 left. */
+  dir: 1 | -1;
+  /** Seconds in the air. */
+  flight: number;
 }
 
 export interface Obstacle {
@@ -169,12 +197,15 @@ export type Sfx = 'hit' | 'boing' | 'slip' | 'throw' | 'save' | 'honk' | 'cluck'
 export type Ev =
   | { k: 'pop'; x: number; y: number; text: string; tone: Tone }
   | { k: 'toast'; text: string }
-  | { k: 'sfx'; s: Sfx };
+  | { k: 'sfx'; s: Sfx }
+  /** An elder has just left someone's hands; x and y are the thrower's feet on the screen. */
+  | { k: 'throw'; id: number; by: string; x: number; y: number };
 
 /** What one phone needs to show. */
 export interface Status {
   phase: 'count' | 'play' | 'over';
   left: number;
+  color: string;
   held: ItemKind | null;
   carry: boolean;
   canThrow: boolean;
@@ -191,6 +222,7 @@ export interface Result {
   id: string;
   name: string;
   look: Look;
+  color: string;
   rank: number;
   score: number;
   survived: boolean;
@@ -229,6 +261,7 @@ export class FloodSim {
   waveSpeed = 0;
   camX = 0;
   events: Ev[] = [];
+  moments: Moment[] = [];
   private rand: () => number;
   private uid = 1;
   private genX = 760;
@@ -246,6 +279,7 @@ export class FloodSim {
       id,
       name,
       look,
+      color: PLAYER_COLORS[i % PLAYER_COLORS.length] as string,
       bot,
       x: 520 + i * 70,
       y: GROUND,
@@ -269,7 +303,7 @@ export class FloodSim {
       grabWait: 0,
       jumpBuf: 0,
       score: 0,
-      stats: { elders: 0, bulls: 0, pranks: 0, caught: 0, hits: 0, slips: 0, used: {} },
+      stats: { elders: 0, bulls: 0, pranks: 0, caught: 0, hits: 0, slips: 0, misses: 0, used: {} },
       input: { ...NO_INPUT },
       last: { ...NO_INPUT },
       anim: 0,
@@ -464,6 +498,11 @@ export class FloodSim {
         p.vy = -JUMP_V * (p.carry ? 0.93 : 1);
         p.ground = false;
         p.jumpBuf = 0;
+        // A jump shot: jumping while aiming with a direction held leaps forward or back.
+        if (p.aiming && dir) {
+          p.knock = dir * LEAP;
+          p.vy = -JUMP_V * 1.02;
+        }
       } else if (p.jumpBuf > 0 && p.ground && press(p, 'j')) {
         this.pop(p.x, p.y - PH - 20, 'ไก่จิก กระโดดไม่ได้!', 'bad');
       }
@@ -536,7 +575,7 @@ export class FloodSim {
 
   private pickUp(p: Player) {
     if (p.state !== 'ok' || p.y < GROUND - 100) return;
-    if (!p.carry) {
+    if (!p.carry && p.grabWait <= 0) {
       const e = this.elders.find((x) => x.state === 'wait' && Math.abs(x.x - p.x) < 44);
       if (e) {
         this.elders = this.elders.filter((x) => x !== e);
@@ -562,6 +601,14 @@ export class FloodSim {
   }
 
   private dropHeld(p: Player) {
+    if (p.carry) {
+      p.aiming = false;
+      p.carry = false;
+      p.grabWait = 0.8;
+      this.elders.push({ id: this.uid++, x: p.x + p.face * 36, y: GROUND, state: 'wait' });
+      this.pop(p.x, p.y - PH - 30, 'วางคุณยายลง', 'info');
+      return;
+    }
     if (!p.held) return;
     if (p.held === 'peel') {
       this.use(p);
@@ -894,7 +941,7 @@ export class FloodSim {
   /** Where the elder would be thrown from, on the screen. */
   private hand(p: Player) {
     const dir = this.truckDir(p);
-    return { x: p.x - this.camX + dir * 30, y: p.y - 100, dir };
+    return { x: p.x - this.camX + dir * 10, y: p.y - 125, dir };
   }
 
   private truckDir(p: Player) {
@@ -912,7 +959,9 @@ export class FloodSim {
     const { x, y, dir } = this.hand(p);
     const speed = 900 + power * 1000;
     const a = (68 * Math.PI) / 180;
-    return { x0: x, y0: y, vx: dir * speed * Math.cos(a), vy: -speed * Math.sin(a) };
+    // In the air the leap's own speed carries into the throw, so a jump shot forward throws further.
+    const carry = p.ground ? 0 : p.vx * 0.5;
+    return { x0: x, y0: y, vx: dir * speed * Math.cos(a) + carry, vy: -speed * Math.sin(a) };
   }
 
   /** The path of a throw at this power, in screen pixels, for the aiming line. */
@@ -945,7 +994,15 @@ export class FloodSim {
     const power = FloodSim.power(p.aimT);
     const l = this.launch(p, power);
     p.carry = false;
-    this.elders.push({ id: this.uid++, x: p.x, y: p.y - 100, state: 'fly', fly: { ...l, t: 0, by: p.id } });
+    const id = this.uid++;
+    this.events.push({ k: 'throw', id, by: p.id, x: p.x - this.camX, y: p.y });
+    this.elders.push({
+      id,
+      x: p.x,
+      y: p.y - 125,
+      state: 'fly',
+      fly: { ...l, t: 0, by: p.id, air: !p.ground },
+    });
     this.sfx('throw');
   }
 
@@ -978,6 +1035,17 @@ export class FloodSim {
           by.score += SAVE + (bull ? BULL : 0);
           by.stats.elders++;
           if (bull) by.stats.bulls++;
+          this.moments.push({
+            id: e.id,
+            t: this.t,
+            by: by.id,
+            bull,
+            air: f.air,
+            late: this.truck.phase === 'out',
+            far: Math.round(Math.abs(sx - f.x0)),
+            dir: f.vx < 0 ? -1 : 1,
+            flight: Math.round(f.t * 100) / 100,
+          });
         }
         this.pop(sx + this.camX, MAT_Y - 40, bull ? `+${SAVE + BULL} กลางที่นอน!` : `+${SAVE}`, 'good');
         this.toast(`${by?.name ?? 'ใครสักคน'} ส่งคนแก่ขึ้นรถกู้ภัยแล้ว`);
@@ -986,14 +1054,19 @@ export class FloodSim {
       }
       if (sy > GROUND - 40 || f.t > 3) {
         this.sfx('miss');
+        if (by) {
+          by.score = Math.max(0, by.score - MISS);
+          by.stats.misses++;
+        }
         if (by && !by.gone && by.state !== 'float' && !by.carry) {
           by.carry = true;
           if (by.held) {
             this.dropItem(by.held === 'peel' ? 'banana' : by.held, by.x - by.face * 40, 0.8);
             by.held = null;
           }
-          this.pop(by.x, by.y - PH - 30, 'พลาด! ยายเด้งกลับมา', 'bad');
+          this.pop(by.x, by.y - PH - 30, `พลาด! −${MISS} ยายเด้งกลับมา`, 'bad');
         } else {
+          if (by) this.pop(e.x, GROUND - 60, `พลาด! −${MISS}`, 'bad');
           keep.push({ id: e.id, x: Math.max(e.x, this.wave + 200), y: GROUND, state: 'wait' });
         }
         continue;
@@ -1024,6 +1097,7 @@ export class FloodSim {
       id: p.id,
       name: p.name,
       look: p.look,
+      color: p.color,
       rank: i + 1,
       score: p.score,
       survived: p.state !== 'float' && !p.gone,
@@ -1038,6 +1112,7 @@ export class FloodSim {
     return {
       phase: this.over ? 'over' : this.t < 0 ? 'count' : 'play',
       left: Math.ceil(this.t < 0 ? -this.t : this.left),
+      color: p.color,
       held: p.held,
       carry: p.carry,
       canThrow: p.carry && this.truckHere,

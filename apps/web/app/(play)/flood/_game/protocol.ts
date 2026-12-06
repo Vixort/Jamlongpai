@@ -1,3 +1,4 @@
+import type { Hl } from './highlight';
 import type { Look } from './look';
 import type { Input, Result, Status } from './sim';
 
@@ -21,6 +22,8 @@ export interface Welcome {
   pid: string;
   ok: boolean;
   why?: string;
+  /** The player's colour on the big screen, by their place in the lobby. */
+  color?: string;
 }
 export type RoomPhase = 'lobby' | 'play' | 'over';
 export interface Room {
@@ -28,11 +31,14 @@ export interface Room {
   n: number;
 }
 export type InMsg = Input & { s: number };
-export type StMsg = Status;
+/** `rdy` tells the phone the big screen has heard it is ready, so it can stop saying so. */
+export type StMsg = Status & { rdy: boolean };
 export interface ResMsg {
   me: Result;
-  top: { name: string; score: number; shirt: string }[];
+  top: { name: string; score: number; color: string }[];
   tip: string;
+  /** Only on the phone of the player whose save is the highlight: what it needs to make the video. */
+  hl?: Hl;
 }
 
 export const isPid = (v: unknown): v is string => typeof v === 'string' && /^[a-z0-9]{6,16}$/.test(v);

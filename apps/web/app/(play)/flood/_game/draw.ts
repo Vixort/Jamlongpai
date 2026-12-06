@@ -96,7 +96,9 @@ export function figure(c: C, look: Look, x: number, y: number, h: number, o: Fig
     : pose === 'idle' || pose === 'float'
       ? -Math.abs(Math.sin(t * 2.4)) * 4
       : 0;
-  const fwd = pose === 'hold' || pose === 'carryElder' || pose === 'aim';
+  const fwd = pose === 'hold';
+  // Arms reach up further when lifting an elder over the head to throw.
+  const arm = pose === 'aim' ? 46 : 32;
 
   c.save();
   c.translate(x, y);
@@ -138,6 +140,10 @@ export function figure(c: C, look: Look, x: number, y: number, h: number, o: Fig
     slip: [120, -120],
     ragdoll: [130, -70],
     stun: [30, -30],
+    // Piggyback: both hands hook under the elder's legs.
+    carryElder: [24, -16],
+    // Both hands over the head, like a jump shot.
+    aim: [176, -170],
   };
   const [legA, legB] = legs[pose] ?? [swing, -swing];
   const [armA, armB] = arms[pose] ?? (pose === 'run' ? [-swing, swing] : [0, 0]);
@@ -150,21 +156,20 @@ export function figure(c: C, look: Look, x: number, y: number, h: number, o: Fig
 
   turn(c, bt, bx, by, () => {
     c.translate(0, bob);
+    if (pose === 'carryElder') piggyBack(c);
     turn(c, legA, 53, 102, () => {
       rr(c, 47, 100, 13, 38, 6.5, look.pants);
       rr(c, 45, 132, 21, 10, 5, '#2b2622');
     });
     if (!fwd)
       turn(c, armA, 55, 78, () => {
-        rr(c, 50, 74, 11, 32, 5.5, look.shirt);
-        circle(c, 55.5, 107, 6, look.skin);
+        rr(c, 50, 74, 11, arm, 5.5, look.shirt);
+        circle(c, 55.5, 75 + arm, 6, look.skin);
       });
-    const fwdTurn = pose === 'aim' ? -38 : 0;
-    if (fwd)
-      turn(c, fwdTurn, 60, 82, () => {
-        rr(c, 58, 76, 36, 11, 5.5, look.shirt);
-        circle(c, 94, 81.5, 6, look.skin);
-      });
+    if (fwd) {
+      rr(c, 58, 76, 36, 11, 5.5, look.shirt);
+      circle(c, 94, 81.5, 6, look.skin);
+    }
     if (look.hairStyle === 'long') rr(c, 32, 36, 20, 40, 10, look.hair);
     rr(c, 42, 68, 38, 44, 13, look.shirt);
     if (look.vest) {
@@ -176,6 +181,7 @@ export function figure(c: C, look: Look, x: number, y: number, h: number, o: Fig
       rr(c, 60, 100, 13, 38, 6.5, look.pants);
       rr(c, 58, 132, 21, 10, 5, '#2b2622');
     });
+    if (pose === 'carryElder') piggyFront(c);
     circle(c, 56, 48, 5, look.skin);
     circle(c, 62, 44, 26, look.skin);
     if (pose === 'ragdoll' || pose === 'stun') {
@@ -217,17 +223,24 @@ export function figure(c: C, look: Look, x: number, y: number, h: number, o: Fig
       rr(c, 30, 34, 66, 7, 3.5, '#f2c230');
       c.stroke(P('M62 14 L62 34'));
     }
-    if (pose === 'carryElder' || pose === 'aim') turn(c, fwdTurn, 60, 82, () => elderHeld(c));
-    if (fwd)
-      turn(c, fwdTurn, 60, 82, () => {
-        rr(c, 60, 84, 32, 11, 5.5, look.shirt);
-        circle(c, 91, 89.5, 6, look.skin);
-      });
+    if (pose === 'aim') {
+      c.save();
+      c.translate(70, 2);
+      c.rotate(-12 * RAD);
+      c.scale(0.8, 0.8);
+      c.translate(-80, -60);
+      elderHeld(c);
+      c.restore();
+    }
+    if (fwd) {
+      rr(c, 60, 84, 32, 11, 5.5, look.shirt);
+      circle(c, 91, 89.5, 6, look.skin);
+    }
     if (pose === 'hold' && o.item) item(c, o.item, 96, 82, 46);
     if (!fwd)
       turn(c, armB, 69, 78, () => {
-        rr(c, 64, 74, 11, 32, 5.5, look.shirt);
-        circle(c, 69.5, 107, 6, look.skin);
+        rr(c, 64, 74, 11, arm, 5.5, look.shirt);
+        circle(c, 69.5, 75 + arm, 6, look.skin);
       });
   });
 
@@ -266,6 +279,32 @@ export function figure(c: C, look: Look, x: number, y: number, h: number, o: Fig
     c.setLineDash([]);
   }
   c.restore();
+}
+
+const GRAN = { blouse: '#b5537a', skin: '#f1c9a5', hair: '#e9e4dc', pants: '#3a4a6b', shoe: '#8a6a3d' };
+
+/** The part of a piggybacked elder behind the carrier: body and head over the shoulder. */
+function piggyBack(c: C) {
+  turn(c, -10, 30, 90, () => rr(c, 12, 34, 32, 58, 13, GRAN.blouse));
+  circle(c, 30, 18, 15, GRAN.skin);
+  path(c, 'M15 20 C11 -4 44 -8 47 12 C38 6 26 8 20 24 Z', GRAN.hair);
+  circle(c, 17, 4, 7.5, GRAN.hair);
+  circle(c, 39, 19, 4.5, null, 2);
+  c.lineWidth = 2;
+  c.stroke(P('M34 28 q4 3 8 0'));
+}
+
+/** The part of a piggybacked elder in front of the carrier: a leg round the hip and an arm over the shoulder. */
+function piggyFront(c: C) {
+  rr(c, 28, 88, 40, 12, 6, GRAN.pants);
+  turn(c, -8, 64, 94, () => {
+    rr(c, 58, 92, 12, 24, 6, GRAN.pants);
+    rr(c, 56, 112, 17, 8, 4, GRAN.shoe);
+  });
+  turn(c, 32, 36, 52, () => {
+    rr(c, 32, 46, 40, 11, 5.5, GRAN.blouse);
+    circle(c, 73, 51.5, 5.5, GRAN.skin);
+  });
 }
 
 function elderHeld(c: C) {
@@ -619,14 +658,17 @@ export function scene(c: C, sim: FloodSim, now: number, pops: Pop[], calm: boole
     const pts = sim.arc(p);
     c.setLineDash([4, 16]);
     c.lineDashOffset = -now * 40;
-    c.lineWidth = 5;
-    c.strokeStyle = '#fbf8f2';
     c.beginPath();
     for (let i = 0; i < pts.length; i += 2) c.lineTo(pts[i] as number, pts[i + 1] as number);
+    c.lineWidth = 9;
+    c.strokeStyle = INK;
+    c.stroke();
+    c.lineWidth = 5;
+    c.strokeStyle = p.color;
     c.stroke();
     c.setLineDash([]);
     const n = pts.length;
-    if (n >= 2) circle(c, pts[n - 2] as number, pts[n - 1] as number, 9, p.look.shirt, 3);
+    if (n >= 2) circle(c, pts[n - 2] as number, pts[n - 1] as number, 11, p.color, 3);
   }
   if (sim.truck.phase === 'wait' || sim.truck.phase === 'in') {
     const mid = sim.truck.sx + (MAT_L + MAT_R) / 2;
@@ -718,6 +760,17 @@ function player(c: C, sim: FloodSim, p: Player, now: number, calm: boolean) {
   const pose = poseOf(p);
   const h = 170;
   const y = pose === 'float' ? GROUND + 14 + Math.sin(now * 3) * 5 : p.y;
+  // A ring of the player's colour on the ground under them, so each one is easy to find.
+  if (pose !== 'float') {
+    const lift = Math.min(1, Math.max(0, (GROUND - p.y) / 300));
+    c.globalAlpha = 0.85 - lift * 0.5;
+    c.lineWidth = 5;
+    c.strokeStyle = p.color;
+    c.beginPath();
+    c.ellipse(p.x, GROUND + 2, 40 - lift * 12, 10 - lift * 3, 0, 0, Math.PI * 2);
+    c.stroke();
+    c.globalAlpha = 1;
+  }
   figure(c, p.look, p.x, y, h, {
     pose,
     t: pose === 'run' || pose === 'hold' || pose === 'carryElder' ? p.anim : now,
@@ -731,8 +784,9 @@ function player(c: C, sim: FloodSim, p: Player, now: number, calm: boolean) {
   c.font = '700 18px Anuphan, sans-serif';
   const w = c.measureText(p.name).width + 22;
   const top = y - h - 6;
-  rr(c, p.x - w / 2, top - 26, w, 28, 9, p.look.shirt, 3);
-  c.fillStyle = light(p.look.shirt) ? INK : '#ffffff';
+  path(c, `M${p.x - 9} ${top + 1} L${p.x + 9} ${top + 1} L${p.x} ${top + 12} Z`, p.color, 3);
+  rr(c, p.x - w / 2, top - 26, w, 28, 9, p.color, 3);
+  c.fillStyle = light(p.color) ? INK : '#ffffff';
   c.textAlign = 'center';
   c.fillText(p.name, p.x, top - 6);
   if (p.held && pose !== 'hold') item(c, p.held, p.x + w / 2 + 16, top - 12, 28);

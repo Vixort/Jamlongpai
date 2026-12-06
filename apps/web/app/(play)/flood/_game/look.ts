@@ -70,3 +70,6 @@ export function cleanName(v: unknown): string {
       : '';
   return [...s].slice(0, 10).join('') || 'ผู้เล่น';
 }
+
+/** One colour per player on the big screen, bright against the grey sky and the blue water and far apart from each other. */
+export const PLAYER_COLORS = ['#ff4d4d', '#ffd23f', '#3ddc84', '#33c8ff', '#c77dff', '#ff8c1a', '#ff6fb5', '#f4f1ea'];
