@@ -545,7 +545,16 @@ function Controller({
         <div className="flex justify-between text-[15px] text-[#c9c0b2]">
           <span>{st ? (st.phase === 'count' ? `เริ่มใน ${st.left}` : `เหลือ ${st.left} วิ`) : 'รอเริ่ม'}</span>
           <span className="font-semibold text-[#f2c230]">
-            {net || (st?.canThrow ? 'รถกู้ภัยจอดรอ!' : st?.boost ? 'วิ่งไว!' : st?.shield ? 'สวมกะละมังอยู่' : '')}
+            {net ||
+              (st?.state === 'float'
+                ? 'กดปุ่มไหนก็ได้ เพื่อกลับเข้าเกม'
+                : st?.canThrow
+                  ? 'รถกู้ภัยจอดรอ!'
+                  : st?.boost
+                    ? 'วิ่งไว!'
+                    : st?.shield
+                      ? 'สวมกะละมังอยู่'
+                      : '')}
           </span>
         </div>
         <div
@@ -693,8 +702,12 @@ function ResultStep({
           </p>
         </div>
         <section className="rounded-2xl border-2 border-ink bg-primary-tint px-4 py-3.5 leading-relaxed">
-          <b className="block font-display text-lg text-primary-strong">รู้ไว้จากรอบนี้</b>
-          {res.tip}
+          <b className="block font-display text-lg text-primary-strong">รู้ไว้ก่อนน้ำมาจริง</b>
+          <ol className="mt-1 flex list-decimal flex-col gap-1.5 pl-5">
+            {(res.tips ?? []).map((t) => (
+              <li key={t}>{t}</li>
+            ))}
+          </ol>
         </section>
       </div>
       <div className="flex flex-col gap-2.5 px-6 pb-6 pt-4">

@@ -9,6 +9,7 @@ import { PhotoCredit } from '../../_components/PhotoCredit';
 import { PARTY_GAMES } from '../_party/games';
 import { Realtime } from '../_party/realtime';
 import { cleanHere, type GameId, type Here, isCode, roomName, spaced } from '../_party/room';
+import { Splash } from '../_party/Splash';
 import { Phone } from './Phone';
 
 type Step = 'code' | 'found' | 'play';
@@ -88,13 +89,18 @@ export function JoinFlow({ initialCode }: { initialCode: string }) {
   }, [initialCode, check]);
 
   if (step === 'play' && here) {
-    return PHONES[here.game]({
-      code,
-      onLeave: (w) => {
-        setWhy(w);
-        setStep('code');
-      },
-    });
+    return (
+      <>
+        {PHONES[here.game]({
+          code,
+          onLeave: (w) => {
+            setWhy(w);
+            setStep('code');
+          },
+        })}
+        <Splash game={here.game} />
+      </>
+    );
   }
 
   if (step === 'found' && here) {

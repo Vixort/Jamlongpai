@@ -321,6 +321,39 @@ export const auditLog = pgTable(
   (t) => [index('audit_log_created_idx').on(t.createdAt)],
 );
 
+/** One player's line in a finished round of a party game. Players join with a room code, not an account. */
+export interface RoundPlayer {
+  place: number;
+  name: string;
+  score: number;
+  color: string;
+  bot: boolean;
+  survived: boolean;
+  /** The game's own counters, e.g. elders saved, pranks, slips. */
+  stats: Record<string, number>;
+}
+
+/** Rounds of the multiplayer games on a big screen (น้ำมา! first), saved by the host's account. */
+export const gameRounds = pgTable(
+  'game_rounds',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    /** Which game, e.g. flood. */
+    game: text('game').notNull(),
+    hostId: uuid('host_id').references(() => users.id, { onDelete: 'set null' }),
+    /** People on phones; bots and the keyboard seat are counted apart. */
+    people: integer('people').notNull(),
+    bots: integer('bots').notNull(),
+    seconds: integer('seconds').notNull(),
+    results: jsonb('results').$type<RoundPlayer[]>().notNull(),
+    /** Name of the player whose save was shown as the highlight. */
+    highlight: text('highlight'),
+    createdAt: created(),
+  },
+  (t) => [index('game_rounds_game_idx').on(t.game, t.createdAt), index('game_rounds_host_idx').on(t.hostId)],
+);
+
+export type GameRound = typeof gameRounds.$inferSelect;
 export type User = typeof users.$inferSelect;
 export type NewUser = typeof users.$inferInsert;
 export type Session = typeof sessions.$inferSelect;

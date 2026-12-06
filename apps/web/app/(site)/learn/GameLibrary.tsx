@@ -1,9 +1,48 @@
 'use client';
 
+import Link from 'next/link';
 import { useState } from 'react';
+import { GrandmaToss } from '../../_components/games/GrandmaToss';
+import { PartyIcon } from '../../_components/JoinRoom';
 import { ARCADE, arcadeHref, GAMES, gameHref, TOPIC_NAME, type Topic } from '../../_lib/games';
 import type { Photo } from '../../_lib/photos';
+import { PARTY_GAMES } from '../../(play)/_party/games';
 import { GameCard } from './GameCard';
+
+const flood = PARTY_GAMES.flood;
+
+/** The multiplayer game, wide, above the rest: one big screen, everyone's phone a controller. */
+function PartyCard() {
+  return (
+    <article className="grid overflow-hidden rounded-2xl bg-hz-flood text-white lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]">
+      <GrandmaToss className="block h-auto w-full" />
+      <div className="flex flex-col gap-3 p-5 md:p-8 lg:justify-center xl:p-10">
+        <span className="flex w-fit items-center gap-2 rounded-full bg-accent py-1 pr-3 pl-2 font-semibold text-ink text-sm">
+          <PartyIcon />
+          ใหม่ · เล่นเป็นกลุ่ม
+        </span>
+        <h3 className="font-bold font-display text-[40px] leading-none md:text-[56px]">{flood.name}</h3>
+        <p className="text-lg leading-relaxed md:text-xl">{flood.blurb}</p>
+        <ul className="flex flex-wrap gap-2 text-[15px]">
+          {['ได้ถึง 8 คน มีบอตเติมให้', 'รอบละ 90 วินาที', 'จอใหญ่ + มือถือเป็นจอย'].map((t) => (
+            <li key={t} className="rounded-full border-2 border-white/70 px-3 py-1">
+              {t}
+            </li>
+          ))}
+        </ul>
+        <div className="mt-2 flex flex-wrap items-center gap-x-5 gap-y-3">
+          <Link
+            href={flood.host}
+            className="flex h-14 items-center rounded-2xl border-[3px] border-ink bg-[#3ecf8e] px-6 font-bold font-display text-[#0a2a1c] text-xl no-underline shadow-[0_5px_0_#1d1b18]"
+          >
+            เปิดห้องบนจอใหญ่
+          </Link>
+          <span className="text-[15px] text-white/85">คนเปิดห้องต้องเข้าสู่ระบบ · คนเล่นใส่รหัสห้องด้านบน</span>
+        </div>
+      </div>
+    </article>
+  );
+}
 
 export interface DrillCard {
   id: string;
@@ -40,6 +79,18 @@ export function GameLibrary({ covers, drills }: { covers: Record<string, Photo>;
           </button>
         ))}
       </fieldset>
+
+      {(!topic || topic === 'flood') && (
+        <section id="party-games" aria-labelledby="party" className="flex scroll-mt-24 flex-col gap-4">
+          <div>
+            <h2 id="party" className="font-bold text-[26px] md:text-[36px]">
+              เล่นด้วยกันบนจอใหญ่
+            </h2>
+            <p className="text-ink-body">คนหนึ่งเปิดห้องบนคอมหรือทีวี ที่เหลือใช้มือถือเป็นจอย ไม่ต้องลงแอป</p>
+          </div>
+          <PartyCard />
+        </section>
+      )}
 
       {arcade.length > 0 && (
         <section aria-labelledby="arcade" className="flex flex-col gap-4">

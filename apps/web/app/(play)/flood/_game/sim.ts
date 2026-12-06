@@ -33,6 +33,8 @@ export const PH = 130;
 export const PRANK = 20;
 export const SAVE = 200;
 export const BULL = 50;
+/** Seconds without a press, shorter than a float, after which a caught player stays in the water until they press something. */
+export const IDLE = 2.5;
 export const SURVIVE = 100;
 export const CAUGHT = 50;
 /** Lost when a thrown elder misses the truck. */
@@ -89,6 +91,8 @@ export interface Player {
   umbrellaT: number;
   shield: boolean;
   grabWait: number;
+  /** Seconds since this player last pressed anything; someone who walked away floats instead of being caught again and again. */
+  idleT: number;
   jumpBuf: number;
   score: number;
   stats: Stats;
@@ -301,6 +305,7 @@ export class FloodSim {
       umbrellaT: 0,
       shield: false,
       grabWait: 0,
+      idleT: 0,
       jumpBuf: 0,
       score: 0,
       stats: { elders: 0, bulls: 0, pranks: 0, caught: 0, hits: 0, slips: 0, misses: 0, used: {} },
@@ -314,7 +319,8 @@ export class FloodSim {
 
   setInput(id: string, input: Input) {
     const p = this.players.find((x) => x.id === id);
-    if (p) p.input = { ...input };
+    if (!p) return;
+    p.input = { ...input };
   }
 
   /** The player has left; their character stays out of the way. */
@@ -467,11 +473,14 @@ export class FloodSim {
     p.umbrellaT -= dt;
     p.grabWait -= dt;
     p.jumpBuf -= dt;
+    const i = p.input;
+    p.idleT = p.bot || i.l || i.r || i.j || i.u || i.d ? 0 : p.idleT + dt;
 
     if (p.state === 'float') {
       p.x = this.wave + 40;
       p.y = GROUND - 10;
-      if (p.stateT <= 0) this.respawn(p);
+      // Nobody at the phone: keep floating rather than land in front of the wave and lose points again.
+      if (p.stateT <= 0 && p.idleT < IDLE) this.respawn(p);
       return;
     }
     if (p.state !== 'ok' && p.stateT <= 0) p.state = 'ok';

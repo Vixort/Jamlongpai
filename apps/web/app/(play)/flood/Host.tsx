@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { type Channel, Realtime } from '../_party/realtime';
 import { answerWho } from '../_party/room';
+import { Splash } from '../_party/Splash';
 import { Bot } from './_game/bot';
 import { type Pop, scene } from './_game/draw';
 import { Figure } from './_game/Figure';
@@ -20,11 +21,26 @@ import {
   playerName,
   type ResMsg,
   type RoomPhase,
+  roomTips,
   type StMsg,
-  TIPS,
+  tipsFor,
 } from './_game/protocol';
-import { BULL, CAUGHT, FloodSim, H, type Input, NO_INPUT, PRANK, type Result, SAVE, SURVIVE, W } from './_game/sim';
+import {
+  BULL,
+  CAUGHT,
+  FloodSim,
+  H,
+  type Input,
+  NO_INPUT,
+  PRANK,
+  type Result,
+  ROUND,
+  SAVE,
+  SURVIVE,
+  W,
+} from './_game/sim';
 import { sound } from './_game/sound';
+import { saveFloodRound } from './actions';
 import { type Freeze, HighlightReel } from './HighlightReel';
 
 interface Seat {
@@ -52,7 +68,17 @@ const SHOT_H = 450;
 
 const colorAt = (i: number) => PLAYER_COLORS[i % PLAYER_COLORS.length] as string;
 
+/** The big screen, with the game's poster over it for the first seconds while the room opens. */
 export function Host() {
+  return (
+    <>
+      <HostGame />
+      <Splash game="flood" />
+    </>
+  );
+}
+
+function HostGame() {
   const [code, setCode] = useState<string | null>(null);
   const [origin, setOrigin] = useState('');
   const [phase, setPhase] = useState<RoomPhase>('lobby');
@@ -204,11 +230,32 @@ export function Host() {
       const top = res.slice(0, 3).map((r) => ({ name: r.name, score: r.score, color: r.color }));
       res.forEach((r, i) => {
         const seat = seatsRef.current.find((x) => x.pid === r.id);
-        const msg: ResMsg = { me: r, top, tip: TIPS[i % TIPS.length] as string };
+        const msg: ResMsg = { me: r, top, tips: tipsFor(r.stats, i) };
         if (hl && hl.pid === r.id) msg.hl = hl;
         seat?.ch?.send('res', msg);
       });
       if (!hl) sound('win');
+      const seats = seatsRef.current;
+      const kind = (id: string) => seats.find((x) => x.pid === id)?.kind;
+      // Kept under the host's account; if it fails the round simply is not saved.
+      void saveFloodRound({
+        people: seats.filter((x) => x.kind !== 'bot').length,
+        bots: seats.filter((x) => x.kind === 'bot').length,
+        seconds: ROUND,
+        highlight: hl?.name ?? null,
+        results: res.map((r) => ({
+          place: r.rank,
+          name: r.name,
+          score: r.score,
+          color: r.color,
+          bot: kind(r.id) === 'bot',
+          survived: r.survived,
+          // Only the counts; which items were used is not kept.
+          stats: Object.fromEntries(
+            Object.entries(r.stats).filter((e): e is [string, number] => typeof e[1] === 'number'),
+          ),
+        })),
+      }).catch(() => {});
       go('over');
     },
     [go],
@@ -671,6 +718,8 @@ function Podium({ results, onAgain }: { results: Result[]; onAgain: () => void }
   const hero = most('elders');
   const prank = most('pranks');
   const slip = most('slips');
+  // A different three each time the board comes up; the board only ever renders in the browser.
+  const [tips] = useState(() => roomTips(Math.floor(Math.random() * 1000)));
   const block = (r: Result | undefined, h: number, place: number, big = false) =>
     r ? (
       <div className="flex flex-col items-center">
@@ -758,6 +807,14 @@ function Podium({ results, onAgain }: { results: Result[]; onAgain: () => void }
                 <b>ลื่นบ่อยสุด</b> {slip.name} · {slip.stats.slips} ครั้ง
               </span>
             )}
+          </div>
+          <div className="rounded-2xl border-[3px] border-ink bg-primary-tint px-5 py-4">
+            <b className="font-display text-xl text-primary-strong">ก่อนน้ำมาจริง</b>
+            <ol className="mt-1.5 flex list-decimal flex-col gap-1 pl-5 text-[17px] leading-snug">
+              {tips.map((t) => (
+                <li key={t}>{t}</li>
+              ))}
+            </ol>
           </div>
           <div className="flex justify-end gap-3 pt-2">
             <Link
