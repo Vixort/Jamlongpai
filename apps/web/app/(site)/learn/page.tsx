@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Image from 'next/image';
 import Link from 'next/link';
+import { JoinRoom } from '../../_components/JoinRoom';
 import { PhotoCredit } from '../../_components/PhotoCredit';
 import { GAMES, SCENES, STAMPS } from '../../_lib/games';
 import { photos } from '../../_lib/photos';
@@ -24,6 +25,7 @@ export default function LearnPage() {
   return (
     <>
       <WarmUp photo={photos.floodNonthaburi} />
+      <JoinRoom />
       <GameLibrary covers={Object.fromEntries(GAMES.map((g) => [g.id, photos[g.photo]]))} drills={scenes} />
       <StampBook stamps={STAMPS.map((s) => ({ ...s, photo: photos[s.photo] }))} />
       <section aria-labelledby="read" className="bg-surface">

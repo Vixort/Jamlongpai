@@ -1,5 +1,6 @@
 import Image from 'next/image';
 import Link from 'next/link';
+import { JoinRoom } from './_components/JoinRoom';
 import { Reveal } from './_components/motion/Reveal';
 import { TypeText } from './_components/motion/TypeText';
 import { PhotoCredit } from './_components/PhotoCredit';
@@ -87,6 +88,7 @@ export default async function Home() {
       </div>
 
       <main>
+        <JoinRoom />
         <PhotoMosaic />
 
         <section aria-labelledby="hazards-h" className="bg-surface">
