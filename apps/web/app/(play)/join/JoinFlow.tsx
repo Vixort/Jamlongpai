@@ -31,7 +31,7 @@ const PROBLEM: Record<Exclude<Problem, ''>, string> = {
 };
 
 /** /join: type the room code, see which game the room plays, then hand over to that game's phone screen. */
-export function JoinFlow({ initialCode }: { initialCode: string }) {
+export function JoinFlow({ initialCode, straightIn = false }: { initialCode: string; straightIn?: boolean }) {
   const [step, setStep] = useState<Step>('code');
   const [code, setCode] = useState(initialCode);
   const [checking, setChecking] = useState(false);
@@ -39,6 +39,8 @@ export function JoinFlow({ initialCode }: { initialCode: string }) {
   const [why, setWhy] = useState('');
   const [here, setHere] = useState<Here | null>(null);
   const stop = useRef<() => void>(() => {});
+  // Only the first check, from the QR link, goes straight in; a code typed later shows the room first.
+  const goIn = useRef(straightIn);
 
   const check = useCallback((c: string) => {
     stop.current();
@@ -72,7 +74,8 @@ export function JoinFlow({ initialCode }: { initialCode: string }) {
         done();
         setHere(h);
         if (h.phase !== 'lobby') setProblem('busy');
-        else setStep('found');
+        else setStep(goIn.current ? 'play' : 'found');
+        goIn.current = false;
       },
       () => {
         ch.send('who', {});
@@ -82,7 +85,7 @@ export function JoinFlow({ initialCode }: { initialCode: string }) {
     );
   }, []);
 
-  // A code in the link (from the band on the home page) is checked straight away.
+  // A code in the link (the band on the home page, or the QR code on the big screen) is checked straight away.
   useEffect(() => {
     if (isCode(initialCode)) check(initialCode);
     return () => stop.current();

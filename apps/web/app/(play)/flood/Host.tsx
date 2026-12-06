@@ -2,6 +2,7 @@
 
 import Link from 'next/link';
 import { useCallback, useEffect, useRef, useState } from 'react';
+import { qrJoinLink, RoomQr } from '../_party/RoomQr';
 import { type Channel, Realtime } from '../_party/realtime';
 import { answerWho } from '../_party/room';
 import { Splash } from '../_party/Splash';
@@ -311,7 +312,10 @@ function HostGame() {
 // ——— lobby ———
 
 /** Heights of the buildings behind the lobby, from the design; repeated to fill a wide screen. */
-const SKYLINE = [160, 240, 120, 210, 260, 150, 220, 180, 250].flatMap((h, i, a) => [h, a[(i + 4) % a.length] as number]);
+const SKYLINE = [160, 240, 120, 210, 260, 150, 220, 180, 250].flatMap((h, i, a) => [
+  h,
+  a[(i + 4) % a.length] as number,
+]);
 
 function Lobby({
   code,
@@ -364,23 +368,35 @@ function Lobby({
               วิ่งหนีคลื่น 90 วินาที เก็บของป่วนเพื่อน อุ้มคนแก่ไปโยนขึ้นรถกู้ภัย ใครได้คะแนนมากสุดชนะ
             </p>
           </div>
-          <div className="rounded-3xl border-4 border-ink bg-surface px-6 py-4 text-ink shadow-[0_6px_0_#1d1b18]">
-            <p className="text-base font-semibold">
-              เปิดมือถือไปที่ <b className="font-display text-xl">{join}</b>
-            </p>
-            <p className="mt-1 text-sm text-ink-2">แล้วใส่รหัสห้อง</p>
-            <p className="font-mono text-6xl tracking-[0.2em]">
-              {code ? `${code.slice(0, 3)} ${code.slice(3)}` : '··· ···'}
-            </p>
-            <p className="mt-1 text-sm">
-              {netState === 'open'
-                ? 'พร้อมรับผู้เล่น'
-                : netState === 'off'
-                  ? 'ไม่ได้ตั้งค่า Supabase เล่นได้แค่บอตกับคีย์บอร์ด'
-                  : netState === 'closed'
-                    ? 'หลุดการเชื่อมต่อ กำลังต่อใหม่…'
-                    : 'กำลังเชื่อมต่อ…'}
-            </p>
+          <div className="flex items-center gap-5 rounded-3xl border-4 border-ink bg-surface py-4 pr-6 pl-4 text-ink shadow-[0_6px_0_#1d1b18]">
+            {code && origin && (
+              <div className="flex flex-none flex-col items-center gap-1">
+                <RoomQr
+                  text={qrJoinLink(origin, code)}
+                  label={`QR เข้าห้อง ${code.slice(0, 3)} ${code.slice(3)}`}
+                  className="size-40 rounded-xl border-[3px] border-ink md:size-48"
+                />
+                <span className="text-sm font-semibold">สแกนเข้าห้องเลย</span>
+              </div>
+            )}
+            <div>
+              <p className="text-base font-semibold">
+                {code && origin ? 'หรือเปิดมือถือไปที่' : 'เปิดมือถือไปที่'} <b className="font-display text-xl">{join}</b>
+              </p>
+              <p className="mt-1 text-sm text-ink-2">แล้วใส่รหัสห้อง</p>
+              <p className="font-mono text-6xl tracking-[0.2em]">
+                {code ? `${code.slice(0, 3)} ${code.slice(3)}` : '··· ···'}
+              </p>
+              <p className="mt-1 text-sm">
+                {netState === 'open'
+                  ? 'พร้อมรับผู้เล่น'
+                  : netState === 'off'
+                    ? 'ไม่ได้ตั้งค่า Supabase เล่นได้แค่บอตกับคีย์บอร์ด'
+                    : netState === 'closed'
+                      ? 'หลุดการเชื่อมต่อ กำลังต่อใหม่…'
+                      : 'กำลังเชื่อมต่อ…'}
+              </p>
+            </div>
           </div>
         </header>
 
