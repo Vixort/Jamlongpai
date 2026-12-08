@@ -10,6 +10,7 @@ import { PARTY_GAMES } from '../_party/games';
 import { Realtime } from '../_party/realtime';
 import { cleanHere, type GameId, type Here, isCode, roomName, spaced } from '../_party/room';
 import { Splash } from '../_party/Splash';
+import { EvacPhone } from './EvacPhone';
 import { Phone } from './Phone';
 
 type Step = 'code' | 'found' | 'play';
@@ -18,6 +19,7 @@ type Problem = '' | 'missing' | 'busy' | 'offline' | 'noNet';
 /** The phone screen for each game, once the room is known. A new game adds its own here. */
 const PHONES: Record<GameId, (p: { code: string; onLeave: (why: string) => void }) => ReactNode> = {
   flood: (p) => <Phone {...p} />,
+  evac: (p) => <EvacPhone {...p} />,
 };
 
 const ASK_EVERY = 1500;

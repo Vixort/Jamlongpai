@@ -5,7 +5,7 @@
  */
 import type { Realtime } from './realtime';
 
-export type GameId = 'flood';
+export type GameId = 'flood' | 'evac';
 export type RoomPhase = 'lobby' | 'play' | 'over';
 
 export interface Here {
@@ -16,7 +16,7 @@ export interface Here {
   n: number;
 }
 
-export const GAME_IDS: readonly GameId[] = ['flood'];
+export const GAME_IDS: readonly GameId[] = ['flood', 'evac'];
 export const isCode = (v: string) => /^\d{6}$/.test(v);
 export const roomName = (code: string) => `room-${code}`;
 /** "482913" → "482 913", as the big screen shows it. */

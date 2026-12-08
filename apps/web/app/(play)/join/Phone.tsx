@@ -32,7 +32,7 @@ import { WaitRoom } from './WaitRoom';
 
 type Step = 'look' | 'wait' | 'play' | 'over';
 
-const store = {
+export const store = {
   get(k: string) {
     try {
       return window.localStorage.getItem(k);
@@ -243,13 +243,13 @@ export function Phone({ code, onLeave }: { code: string; onLeave: (why: string) 
   );
 }
 
-function Shell({ children }: { children: ReactNode }) {
+export function Shell({ children }: { children: ReactNode }) {
   return <main className="flex min-h-dvh flex-col bg-paper text-ink">{children}</main>;
 }
 
 type Tab = 'skin' | 'hair' | 'shirt' | 'hat';
 
-function LookStep({
+export function LookStep({
   name,
   setName,
   look,
@@ -610,7 +610,7 @@ function Controller({
   );
 }
 
-function Pad({
+export function Pad({
   label,
   className,
   children,
