@@ -526,7 +526,7 @@ function MapSelect({ onPick }: { onPick: (m: MapId) => void }) {
         <Link href="/learn" className="text-sm font-semibold underline">
           ← คลังเกม
         </Link>
-        <p className="mt-3 font-semibold text-[#c9d4dc]">เกมทีมละ 2 คน · 2–3 นาที · 2–16 คน</p>
+        <p className="mt-3 font-semibold text-[#c9d4dc]">เกมทีมละ 2 คน · ราว 2 นาที · 2–16 คน</p>
         <h1 className="font-display text-6xl font-bold leading-[1.1] text-[#f6d14a] md:text-[96px]" style={OUTLINE}>
           ซิ่งกู้ภัย!
         </h1>

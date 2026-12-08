@@ -28,7 +28,15 @@ import {
   type View,
   type Welcome,
 } from '../rally/_game/protocol';
-import { type DriverInput, TEAM_COLORS, TEAM_NAMES, type ThrowerInput } from '../rally/_game/sim';
+import {
+  BIG_CATCH,
+  CATCH,
+  type DriverInput,
+  MAGNET,
+  TEAM_COLORS,
+  TEAM_NAMES,
+  type ThrowerInput,
+} from '../rally/_game/sim';
 import { buildTrack } from '../rally/_game/track';
 import { type Cam, lerpView, World } from '../rally/_game/world3d';
 import { LookStep, store } from './Phone';
@@ -767,11 +775,14 @@ function DriverPad({
           >
             ไนโตร
             <span className="flex gap-0.5">
+              {/* The gauge: each slot fills as the boat drifts, a full one is a nitro to fire. */}
               {[0, 1, 2].map((k) => (
-                <span
-                  key={k}
-                  className={`h-2 w-4 rounded-sm ${k < charges ? 'bg-[#f6d14a]' : k < hud.ch ? 'bg-[#f6d14a]/40' : 'bg-white/20'}`}
-                />
+                <span key={k} className="h-2 w-4 overflow-hidden rounded-sm bg-white/20">
+                  <span
+                    className="block h-full bg-[#f6d14a]"
+                    style={{ width: `${Math.max(0, Math.min(1, hud.ch - k)) * 100}%` }}
+                  />
+                </span>
               ))}
             </span>
           </button>
@@ -859,6 +870,12 @@ function ThrowerPad({
   const [aiming, setAiming] = useState<{ ok: boolean; dist: number } | null>(null);
   const [ahead, setAhead] = useState<{ d: number; side: number }[]>([]);
   const push = useCallback((urgent = false) => send.current({ t: throwerWire(inp.current) }, urgent), [send]);
+  // The view turns by itself to the side of the next grandma, unless the player just turned it.
+  const sideNow = useRef(side);
+  sideNow.current = side;
+  const turnedAt = useRef(0);
+  const roping = useRef(false);
+  roping.current = hud.rope > 0;
 
   useEffect(() => {
     const t = setInterval(() => {
@@ -878,10 +895,14 @@ function ThrowerPad({
         const r = -(g.x - b.x) * Math.cos(b.yaw) + (g.z - b.z) * Math.sin(b.yaw);
         list.push({ d: Math.round(f), side: r >= 0 ? 1 : -1 });
       }
+      list.sort((a, b) => a.d - b.d);
       setAhead(list.slice(0, 6));
+      const next = list.find((a) => a.d > -2 && a.d < 60);
+      if (next && next.side !== sideNow.current && !roping.current && Date.now() - turnedAt.current > 4000)
+        setSide(next.side as -1 | 1);
     }, 150);
     return () => clearInterval(t);
-  }, [push, lastView, team, track]);
+  }, [push, lastView, team, track, setSide]);
 
   /** Slingshot: pull back from where the finger went down; the ring goes the other way, further. */
   const target = (e: { clientX: number; clientY: number }) => {
@@ -904,6 +925,29 @@ function ThrowerPad({
     const r = -ox * Math.cos(b.yaw) + oz * Math.sin(b.yaw);
     return { f, side: (r >= 0 ? 1 : -1) as -1 | 1, l: Math.abs(r) - 1.2 };
   };
+  /** The waiting grandma nearest a point on the water, within `r` metres. */
+  const grandmaNear = (p: { x: number; z: number }, r: number) => {
+    const v = lastView.current;
+    const gone = new Set(v?.gone ?? []);
+    let best: { x: number; z: number } | null = null;
+    let bd = r;
+    const consider = (x: number, z: number) => {
+      const dist = Math.hypot(x - p.x, z - p.z);
+      if (dist < bd) {
+        bd = dist;
+        best = { x, z };
+      }
+    };
+    for (const [i, g] of track.grandmas.entries()) if (!gone.has(i)) consider(g.x, g.z);
+    for (const l of v?.loose ?? []) if (l[1] === 3) consider(l[2], l[4]);
+    return best as { x: number; z: number } | null;
+  };
+  const throwAt = (p: { x: number; z: number }) => {
+    const tb = toBoat(p);
+    if (!tb) return;
+    inp.current.th = [inp.current.th[0] + 1, tb.side, tb.f, Math.max(3, Math.min(18, tb.l))];
+    push(true);
+  };
   const onAim = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.type === 'pointerdown') {
       e.currentTarget.setPointerCapture(e.pointerId);
@@ -917,8 +961,16 @@ function ThrowerPad({
       setAiming(null);
       if (marker.current) marker.current.style.display = 'none';
       const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > 20;
+      if (!moved) {
+        // A tap on (or near) a grandma throws straight to her.
+        const w = world.current;
+        const p = w?.pick((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1, 2.6);
+        const g = p ? grandmaNear(p, 9) : null;
+        if (g) throwAt(g);
+        return;
+      }
       const tb = t?.p ? toBoat(t.p) : null;
-      if (moved && tb && tb.l > 1) {
+      if (tb && tb.l > 1) {
         inp.current.th = [inp.current.th[0] + 1, tb.side, tb.f, Math.max(3, Math.min(18, tb.l))];
         push(true);
       }
@@ -933,18 +985,10 @@ function ThrowerPad({
     if (!t || !marker.current) return;
     marker.current.style.display = 'block';
     marker.current.style.transform = `translate(${t.sx}px, ${t.sy}px) translate(-50%, -50%)`;
-    // Is a grandma close to where it would land?
-    let best = Infinity;
-    if (t.p) {
-      const v = lastView.current;
-      const gone = new Set(v?.gone ?? []);
-      for (const [i, g] of track.grandmas.entries())
-        if (!gone.has(i)) best = Math.min(best, Math.hypot(g.x - t.p.x, g.z - t.p.z));
-      for (const l of v?.loose ?? []) if (l[1] === 3) best = Math.min(best, Math.hypot(l[2] - t.p.x, l[4] - t.p.z));
-    }
+    // Is a grandma close enough to where it would land for the ring to go to her?
+    const radius = (hud.big > 0 ? BIG_CATCH : CATCH) * (hud.mega > 0 ? 1.6 : 1) * MAGNET;
     const tb = t.p ? toBoat(t.p) : null;
-    const radius = (hud.big > 0 ? 4.2 : 2.4) * (hud.mega > 0 ? 1.6 : 1) * 1.5;
-    setAiming({ ok: best < radius, dist: Math.round(tb ? Math.hypot(tb.f, tb.l) : 0) });
+    setAiming({ ok: !!t.p && !!grandmaNear(t.p, radius), dist: Math.round(tb ? Math.hypot(tb.f, tb.l) : 0) });
   };
 
   const reel = () => {
@@ -957,7 +1001,7 @@ function ThrowerPad({
     }, 280);
   };
   const other = ahead.find((a) => a.side !== side);
-  const radiusPx = hud.big > 0 ? 70 : 44;
+  const radiusPx = hud.big > 0 ? 90 : 60;
 
   return (
     <>
@@ -967,7 +1011,7 @@ function ThrowerPad({
         onPointerMove={onAim}
         onPointerUp={onAim}
         onPointerCancel={onAim}
-        aria-label="ลากนิ้วถอยหลังแล้วปล่อยเพื่อโยนห่วง"
+        aria-label="แตะที่คุณยาย หรือลากนิ้วถอยหลังแล้วปล่อย เพื่อโยนห่วง"
         role="application"
       />
       <div
@@ -991,13 +1035,16 @@ function ThrowerPad({
       )}
       {!aiming && hud.rope === 0 && (
         <p className="pointer-events-none absolute bottom-[42%] left-1/2 -translate-x-1/2 rounded-full bg-[rgba(11,15,20,0.7)] px-4 py-1.5 text-sm">
-          ลากนิ้วถอยหลังแล้วปล่อยเพื่อโยน
+          แตะที่คุณยายเพื่อโยนห่วง หรือลากถอยหลังแล้วปล่อย
         </p>
       )}
       <div className="absolute top-14 left-2 flex items-center gap-2">
         <button
           type="button"
-          onClick={() => setSide(side === 1 ? -1 : 1)}
+          onClick={() => {
+            turnedAt.current = Date.now();
+            setSide(side === 1 ? -1 : 1);
+          }}
           className={`flex h-11 cursor-pointer items-center gap-1 rounded-xl px-3 font-semibold ${other ? 'bg-[#e89b2d] text-[#1d1b18]' : 'bg-[rgba(11,15,20,0.78)]'}`}
         >
           ⟲ มองกราบ{side === 1 ? 'ซ้าย' : 'ขวา'}
@@ -1031,7 +1078,7 @@ function ThrowerPad({
           className="h-20 w-32 cursor-pointer rounded-2xl border-[3px] border-[#1d1b18] bg-[#e89b2d] font-display text-2xl font-bold text-[#1d1b18] shadow-[0_4px_0_#9a6232] disabled:opacity-40"
         >
           สาวเชือก!
-          {hud.rope > 0 && <span className="block text-sm">{hud.rope} / 18 ม.</span>}
+          {hud.rope > 0 && <span className="block text-sm">อีก {hud.rope} ม.</span>}
         </button>
       </div>
       <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-1 rounded-xl bg-[rgba(11,15,20,0.78)] px-3 py-2">

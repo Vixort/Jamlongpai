@@ -1,9 +1,10 @@
 import { angleDiff, type Boat, type DriverInput, type RallySim, type ThrowerInput } from './sim';
-import { at, halfAt, headingAt } from './track';
+import { at, type Cut, cutAt, cutLocal, halfAt, headingAt } from './track';
 
 /**
  * Computer teammates. A driver bot follows the course, swings toward roofs with grandmas when its
- * partner needs a throw, drifts through the bends and fires items; a thrower bot aims with some
+ * partner needs a throw, drifts through the bends, steers round trees and fires items; good ones
+ * also take the shortcuts now and then and save nitro for the weir. A thrower bot aims with some
  * wobble and reels in. `skill` 0..1 sets how tidy they are, so bots fill teams and test the round.
  */
 
@@ -11,6 +12,13 @@ export class DriverBot {
   private out: DriverInput = { st: 0, dr: false, br: false, n: 0, i: 0, tr: 0 };
   private itemWait = 0;
   private wob = 0;
+  /** The shortcut coming up, and whether this bot goes for it (decided once each time). */
+  private cutSeen = -1;
+  private cutGo = false;
+  /** Just out of a shortcut: merge calmly along the near bank for a moment. */
+  private inCut = -1;
+  private outT = -9;
+  private outSide = 0;
 
   constructor(
     readonly team: number,
@@ -32,12 +40,14 @@ export class DriverBot {
     // Where to be across the lane: near a bank with a grandma coming, else the inside of the next bend.
     const half = halfAt(tr, b.s);
     let lat = 0;
+    let look = 14 + b.spd * 0.7;
+    let aimS = -1;
     const want = this.grandmaAhead(sim, b);
     if (want) lat = want.side * (half - 3);
     else {
       const bend = angleDiff(headingAt(tr, b.s + 45), headingAt(tr, b.s + 10));
       lat = Math.max(-1, Math.min(1, -bend * 2)) * (half - 4);
-      const box = tr.boxes.find((x) => x.s > b.s + 10 && x.s < b.s + 60);
+      const box = tr.boxes.find((x) => !x.good && x.s > b.s + 10 && x.s < b.s + 60);
       if (box && this.skill > 0.4) lat = box.lat;
       // Good drivers line up with boost pads and ride the fast currents.
       if (this.skill > 0.35) {
@@ -46,24 +56,119 @@ export class DriverBot {
         const cur = tr.currents.find((c) => b.s + 30 > c.s0 && b.s < c.s1 - 10);
         if (cur && !pad) lat = cur.lat;
       }
+      // ...and the log between the trees, and the shop sign when going fast enough to fly off it.
+      if (this.skill > 0.5) {
+        const fast = b.boost > 0 || b.nitro > 0 || b.prop > 0;
+        const r = tr.ramps.find(
+          (x) => (x.size === 3 || (x.to !== undefined && fast)) && x.s > b.s + 2 && x.s < b.s + 40,
+        );
+        if (r) {
+          lat = (r.lo + r.hi) / 2;
+          look = Math.min(look, Math.max(8, (r.s - b.s) * 0.5 + 4));
+          aimS = r.s;
+        }
+      }
     }
+    if (this.inCut >= 0 && b.sc < 0) {
+      this.outT = sim.t;
+      this.outSide = tr.cuts[this.inCut]?.side ?? 0;
+    }
+    this.inCut = b.sc;
+    const merging = sim.t - this.outT < 1.2;
+    if (merging) {
+      lat = this.outSide * (half - 3);
+      look = 12;
+    }
+    // Trees and junk ahead (not the two beside a ramp it is lining up for): take the line across the
+    // lane that is clear of all of them, nearest the one it wanted, not cutting in front of one late.
     lat = Math.max(-(half - 2.5), Math.min(half - 2.5, lat));
+    const near = tr.debris.filter((j) => j.kind !== 4 && j.s - b.s > 0.5 && j.s - b.s < 50 && Math.abs(j.s - aimS) > 1);
+    let dodging = false;
+    if (near.length) {
+      const lim = half - 2.5;
+      const room = (j: (typeof near)[number]) => j.r + 2.3;
+      let best = lat;
+      let cost = Infinity;
+      for (let c = -lim; c <= lim + 0.01; c += 0.5) {
+        let k = Math.abs(c - lat) * 0.2;
+        for (const j of near) {
+          const ahead = j.s - b.s;
+          if (Math.abs(c - j.lat) < room(j)) k += 10 * (1 - ahead / 60);
+          if (ahead < 30 && Math.sign(c - j.lat) !== Math.sign(b.lat - j.lat)) k += 8 * (1 - ahead / 30);
+        }
+        if (k < cost) {
+          cost = k;
+          best = c;
+        }
+      }
+      lat = best;
+      for (const j of near) {
+        const ahead = j.s - b.s;
+        if (ahead < 35 && (Math.abs(b.lat - j.lat) < room(j) || Math.sign(lat - j.lat) !== Math.sign(b.lat - j.lat))) {
+          look = Math.min(look, Math.max(8, ahead * 0.5 + 4));
+          dodging = true;
+        }
+      }
+    }
     this.wob += (this.rand() - 0.5) * dt * 6;
     this.wob *= 0.98;
     lat += this.wob * (1 - this.skill) * 4;
-    const look = 14 + b.spd * 0.7;
-    const p = at(tr, b.s + look, lat);
+    let p = at(tr, b.s + look, lat);
+    // A shortcut: wait on the far side, slow down, turn in through the gap, weave down the channel.
+    const cut = this.cutAhead(sim, b);
+    if (cut) {
+      const q = cutLocal(cut, b.x, b.z);
+      if (b.sc >= 0) {
+        // Aim for the gap beside the next post, else straight on down the middle.
+        p = { ...cutAt(cut, q.u + 7, 0), h: cut.h };
+        for (const j of tr.debris) {
+          if (j.kind !== 4) continue;
+          const k = cutLocal(cut, j.x, j.z);
+          if (k.u > q.u - 0.5 && k.u < q.u + 9 && Math.abs(k.d) < cut.half) {
+            p = { ...cutAt(cut, k.u + 0.5, k.d > 0 ? -0.65 : 0.65), h: cut.h };
+            break;
+          }
+        }
+      } else if (cut.s0 - b.s > 18) p = at(tr, b.s + look, -cut.side * (half - 4));
+      else p = { ...cutAt(cut, Math.max(0, q.u) + 8, 0), h: cut.h };
+    }
     const want_h = Math.atan2(p.x - b.x, p.z - b.z);
     const err = angleDiff(want_h, b.h);
     o.st = Math.max(-1, Math.min(1, -err * 2.6));
     const sharp = Math.abs(angleDiff(headingAt(tr, b.s + 40), headingAt(tr, b.s)));
-    o.dr = this.skill > 0.3 && sharp > 0.45 && Math.abs(o.st) > 0.25 && b.spd > 14;
-    // Slow down while the partner is pulling someone in.
+    o.dr = !cut && !dodging && !merging && this.skill > 0.3 && sharp > 0.45 && Math.abs(o.st) > 0.25 && b.spd > 14;
+    if (o.dr && b.drift !== 0) {
+      // A drift always turns (1.3 rad/s hands off, 0.5 to 2.1): steer for the turn wanted, and let go
+      // (taking the boost) once the bend opens out wider than a drift can.
+      const want = o.st * b.drift * 1.5;
+      if (want < 0.6) o.dr = false;
+      else o.st = b.drift * Math.max(-0.55, Math.min(1, (want - 1.3) / 0.8));
+    }
+    // Ease off as a grandma comes up so the partner can throw, and to turn into a shortcut.
     const roped = sim.ropes.some((r) => r.team === b.team);
-    o.br = roped && b.spd > 14;
-    if (want && want.dist < 30 && b.spd > 20 && !roped) o.br = true;
+    o.br = !!want && want.dist < 30 && b.spd > 20 && !roped;
+    const posts = tr.debris.some((j) => j.kind === 4 && cut && Math.abs(j.s - (cut.s0 + cut.s1) / 2) < 60);
+    if (cut && (b.sc >= 0 ? posts && b.spd > 13 : cut.s0 - b.s < 22 && b.spd > 14)) o.br = true;
+    if (merging && b.spd > 15) o.br = true;
+    // Too fast to get clear of a tree (or lined up wrong for the log) close ahead: brake.
+    const blocked = near.some((j) => j.s - b.s < 20 && Math.abs(b.lat - j.lat) < j.r + 1.2);
+    if ((blocked || (aimS > 0 && aimS - b.s < 20 && Math.abs(b.lat - lat) > 0.8)) && b.spd > 18) o.br = true;
 
-    if (b.charges >= 1 && b.nitro <= 0 && sharp < 0.2 && !roped && this.rand() < 0.02 * this.skill) o.n++;
+    // Keep a nitro charge for a super jump off the weir, and fire it just before.
+    const weir = tr.ramps.find((x) => x.size === 2);
+    const toWeir = weir ? weir.s - b.s : Infinity;
+    const saving = this.skill > 0.5 && toWeir > 0 && toWeir < 500 && b.charges < 2;
+    if (this.skill > 0.5 && b.charges >= 1 && b.nitro <= 0 && toWeir > 3 && toWeir < 16) o.n++;
+    else if (
+      !saving &&
+      !near.length &&
+      b.charges >= 1 &&
+      b.nitro <= 0 &&
+      sharp < 0.2 &&
+      !roped &&
+      this.rand() < 0.02 * this.skill
+    )
+      o.n++;
     if (b.air && b.tricks < 1 + Math.round(this.skill) && b.trickT <= 0 && b.airT > 0.1 && b.vy > -3) o.tr++;
     if (b.dItem) {
       this.itemWait -= dt;
@@ -72,7 +177,22 @@ export class DriverBot {
         this.itemWait = 1 + this.rand() * 3;
       }
     }
+    // A horn blast swaps the wheel round for 2 s: a moment to notice, then steer the other way.
+    if (b.rev > 0 && b.rev < 1.6) o.st = -o.st;
     return o;
+  }
+
+  /** The shortcut this bot is in or is about to turn into, if it means to take it. */
+  private cutAhead(sim: RallySim, b: Boat): Cut | null {
+    const cuts = sim.track.cuts;
+    if (b.sc >= 0) return cuts[b.sc] ?? null;
+    const i = cuts.findIndex((c) => c.s0 - b.s > -4 && c.s0 - b.s < 60);
+    if (i < 0) return null;
+    if (this.cutSeen !== i) {
+      this.cutSeen = i;
+      this.cutGo = this.skill > 0.5 && this.rand() < this.skill;
+    }
+    return this.cutGo ? (cuts[i] ?? null) : null;
   }
 
   private grandmaAhead(sim: RallySim, b: Boat) {

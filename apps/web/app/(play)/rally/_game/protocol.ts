@@ -114,6 +114,8 @@ export const F_MANGO = 32;
 export const F_MEGA = 64;
 export const F_DONE = 128;
 export const F_SPIN = 256;
+/** In a narrow shortcut: the chase camera comes in close under the roof. */
+export const F_CUT = 512;
 
 export interface BoatView {
   x: number;
@@ -192,6 +194,7 @@ export function viewOf(sim: RallySim): View {
     if (b.mega > 0) f |= F_MEGA;
     if (b.place > 0) f |= F_DONE;
     if (b.spin > 0) f |= F_SPIN;
+    if (b.sc >= 0) f |= F_CUT;
     let lv = 0;
     if (b.drift !== 0) for (const v of LV) if (b.charge >= v) lv++;
     return {
@@ -257,7 +260,7 @@ export function hudOf(sim: RallySim, team: number): Hud | null {
     rope: g ? r1(Math.hypot(g.x - b.x, g.z - b.z)) : 0,
     spd: Math.round(b.spd * 3.6),
     s: Math.round(b.s),
-    len: Math.round(sim.track.length - 30),
+    len: Math.round(sim.track.finish),
     t: r1(sim.t),
     shield: r1(b.shield),
     mango: r1(b.mango),

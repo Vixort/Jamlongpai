@@ -17,7 +17,7 @@ const PARTY: { id: keyof typeof PARTY_GAMES; art: ReactNode; tag: string; chips:
     id: 'rally',
     art: <RescueRally className="block h-auto w-full" />,
     tag: 'ใหม่ · 3D · ทีมละ 2 คน',
-    chips: ['ได้ถึง 8 ทีม 16 คน', 'รอบละ 2–3 นาที', 'มือถือถือแนวนอน เห็นภาพ 3D ของตัวเอง'],
+    chips: ['ได้ถึง 8 ทีม 16 คน', 'รอบละราว 2 นาที', 'มือถือถือแนวนอน เห็นภาพ 3D ของตัวเอง'],
   },
   {
     id: 'evac',

@@ -8,14 +8,24 @@ import { MAPS, type MapDef, type MapId } from './maps';
  */
 
 export const STEP_M = 2;
+/** Grandma roofs: the roof top height, and how far past the bank a grandma stands. */
+export const ROOF_Y = 2.8;
+export const ROOF_GAP = 5.2;
+/** Trunk radius of a tree in the lane, and of a post in a shortcut. */
+export const TREE_R = 1.1;
+export const POST_R = 0.25;
+/** Water after the finish line, to stop in. */
+export const RUNOUT = 70;
 
 export interface Ramp {
   s: number;
   /** Lateral span, right positive. */
   lo: number;
   hi: number;
-  /** 0 low hop, 1 normal, 2 big jump. */
-  size: 0 | 1 | 2;
+  /** 0 low hop, 1 normal, 2 big jump, 3 launcher. */
+  size: 0 | 1 | 2 | 3;
+  /** A leap: where a boat hitting it at boost speed lands. */
+  to?: number;
 }
 export interface Pad {
   s: number;
@@ -37,6 +47,19 @@ export interface Box {
   lat: number;
   x: number;
   z: number;
+  /** In a shortcut: only good things. */
+  good?: boolean;
+}
+/** A shortcut: a straight channel from 3 m inside the lane at s0 to 3 m inside it at s1. */
+export interface Cut {
+  s0: number;
+  s1: number;
+  side: -1 | 1;
+  half: number;
+  x0: number;
+  z0: number;
+  h: number;
+  len: number;
 }
 export interface Spot {
   s: number;
@@ -54,13 +77,15 @@ export interface Debris {
   x: number;
   z: number;
   r: number;
-  kind: 0 | 1 | 2;
+  /** 0–2 floating junk, 3 a tree in the lane, 4 a post in a shortcut. */
+  kind: 0 | 1 | 2 | 3 | 4;
 }
 
 export interface Track {
   map: MapDef;
   n: number;
   length: number;
+  finish: number;
   X: Float32Array;
   Z: Float32Array;
   H: Float32Array;
@@ -70,6 +95,7 @@ export interface Track {
   pads: Pad[];
   currents: Current[];
   boxes: Box[];
+  cuts: Cut[];
   /** Roofs with a grandma waiting on top. */
   grandmas: Spot[];
   debris: Debris[];
@@ -142,6 +168,7 @@ export function buildTrack(id: MapId, seed: number): Track {
     map,
     n,
     length: (n - 1) * STEP_M,
+    finish: (n - 1) * STEP_M - RUNOUT,
     X,
     Z,
     H,
@@ -151,16 +178,52 @@ export function buildTrack(id: MapId, seed: number): Track {
     pads: [],
     currents: map.currents.map(([s0, s1, lat, w]) => ({ s0, s1, lat, w })),
     boxes: [],
+    cuts: [],
     grandmas: [],
     debris: [],
   };
   const r = rng(seed);
 
-  for (const [s, side, size = 1] of map.ramps) {
+  for (const [s, side, size = 1, to] of map.ramps) {
     const w = halfAt(t, s);
     const [lo, hi] =
-      side === 2 ? [-w, w] : side === 0 ? [-w * 0.35, w * 0.35] : side > 0 ? [1, w - 1.5] : [-w + 1.5, -1];
-    t.ramps.push({ s, lo, hi, size });
+      side === 3
+        ? [-1.25, 1.25]
+        : side === 2
+          ? [-w, w]
+          : side === 0
+            ? [-w * 0.35, w * 0.35]
+            : side > 0
+              ? [1, w - 1.5]
+              : [-w + 1.5, -1];
+    t.ramps.push({ s, lo, hi, size, to });
+  }
+  for (const [s0, s1, side, half, inside] of map.cuts) {
+    const a = at(t, s0, side * (halfAt(t, s0) - 3));
+    const b = at(t, s1, side * (halfAt(t, s1) - 3));
+    const c: Cut = {
+      s0,
+      s1,
+      side,
+      half,
+      x0: a.x,
+      z0: a.z,
+      h: Math.atan2(b.x - a.x, b.z - a.z),
+      len: Math.hypot(b.x - a.x, b.z - a.z),
+    };
+    t.cuts.push(c);
+    if (inside === 'posts') {
+      // Staggered posts between the banks: weave or nearly stop.
+      for (let u = 9, k = 0; u < c.len - 8; u += 8, k++) {
+        const p = cutAt(c, u, k % 2 ? -1.1 : 1.1);
+        t.debris.push({ s: cutS(c, u), lat: 0, x: p.x, z: p.z, r: POST_R, kind: 4 });
+      }
+    } else {
+      for (const d of [-1.1, 1.1]) {
+        const p = cutAt(c, c.len / 2, d);
+        t.boxes.push({ s: cutS(c, c.len / 2), lat: 0, x: p.x, z: p.z, good: true });
+      }
+    }
   }
   for (const [s, lat] of map.pads) {
     const p = at(t, s, lat);
@@ -174,19 +237,19 @@ export function buildTrack(id: MapId, seed: number): Track {
       t.boxes.push({ s, lat, x: p.x, z: p.z });
     }
   }
-  // Grandmas from the end of the temple yard to just before the finish, alternating banks with some luck.
-  let side: -1 | 1 = r() < 0.5 ? -1 : 1;
-  for (let s = 190; s < t.length - 140; s += 56 + r() * 26) {
-    if (r() < 0.7) side = (side === 1 ? -1 : 1) as -1 | 1;
-    const lat = side * (halfAt(t, s) + 4.5 + r() * 1.5);
-    const p = at(t, s, lat);
-    const roof = 2.4 + r() * 0.8;
-    t.grandmas.push({ s, side, lat, x: p.x, z: p.z, y: roof });
-    // Now and then two wait on the same roof.
-    if (r() < 0.25) {
-      const p2 = at(t, s + 3.5, lat);
-      t.grandmas.push({ s: s + 3.5, side, lat, x: p2.x, z: p2.z, y: roof });
+  // Grandmas wait on most of the map's flat roofs, now and then two on the same roof.
+  for (const [s, side] of map.roofs) {
+    if (r() < 0.2) continue;
+    const lat = side * (halfAt(t, s) + ROOF_GAP);
+    for (const ds of r() < 0.25 ? [0, 3.5] : [0]) {
+      const p = at(t, s + ds, lat);
+      t.grandmas.push({ s: s + ds, side, lat, x: p.x, z: p.z, y: ROOF_Y });
     }
+  }
+  // Trees standing in the lane: they knock a boat like junk does, but never move.
+  for (const [s, lat] of map.trees) {
+    const p = at(t, s, lat);
+    t.debris.push({ s, lat, x: p.x, z: p.z, r: TREE_R, kind: 3 });
   }
   // Floating junk, kept clear of ramps, pads, box rows, the narrow alley and the start.
   for (let s = 160; s < t.length - 80; s += 44 + r() * 36) {
@@ -194,6 +257,7 @@ export function buildTrack(id: MapId, seed: number): Track {
       t.ramps.some((q) => Math.abs(q.s - s) < 30) ||
       t.pads.some((q) => Math.abs(q.s - s) < 18) ||
       map.boxes.some((b) => Math.abs(b - s) < 25) ||
+      map.trees.some(([ts]) => Math.abs(ts - s) < 20) ||
       halfAt(t, s) < 9
     )
       continue;
@@ -256,6 +320,20 @@ export function locate(t: Track, x: number, z: number, hint: number) {
   const along = dx * Math.sin(h) + dz * Math.cos(h);
   const lat = -dx * Math.cos(h) + dz * Math.sin(h);
   return { s: Math.max(0, Math.min(t.length, best * STEP_M + along)), lat, h };
+}
+
+/** Where (x, z) is in a shortcut: u metres along it, d metres right of its centre line. */
+export function cutLocal(c: Cut, x: number, z: number) {
+  const dx = x - c.x0;
+  const dz = z - c.z0;
+  return { u: dx * Math.sin(c.h) + dz * Math.cos(c.h), d: -dx * Math.cos(c.h) + dz * Math.sin(c.h) };
+}
+export function cutAt(c: Cut, u: number, d = 0) {
+  return { x: c.x0 + Math.sin(c.h) * u - Math.cos(c.h) * d, z: c.z0 + Math.cos(c.h) * u + Math.sin(c.h) * d };
+}
+/** The course distance a boat u metres into a shortcut counts as, for the standings. */
+export function cutS(c: Cut, u: number) {
+  return c.s0 + (c.s1 - c.s0) * Math.max(0, Math.min(1, u / c.len));
 }
 
 /** Whether (s, lat) is inside a fast current. */

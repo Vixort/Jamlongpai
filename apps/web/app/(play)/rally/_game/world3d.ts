@@ -1,56 +1,18 @@
 import * as THREE from 'three';
-import {
-  anchor,
-  arrowBoard,
-  banana,
-  boatModel,
-  bunting,
-  buoy,
-  chedi,
-  cloud,
-  dike,
-  FLAT_ROOF_Y,
-  flatHouse,
-  grandma,
-  type HousePal,
-  hyacinth,
-  junk,
-  kitMat,
-  lanterns,
-  laundry,
-  lifeRing,
-  merge,
-  palm,
-  part,
-  pole,
-  ramp,
-  riceTuft,
-  roundTree,
-  sampan,
-  scarecrow,
-  shophouse,
-  skyDome,
-  stall,
-  stiltHouse,
-  sunkenCar,
-  templeHall,
-  umbrella,
-  weir,
-  windmillBlades,
-  windmillTower,
-} from './models3d';
+import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { cloud, kitMat, merge, part, skyDome } from './models3d';
 import { PAL, PIXELS, type PixelKind } from './pixels';
-import { F_BOOST, F_NITRO, F_PROP, F_SHIELD, F_STUN, type View } from './protocol';
+import { F_BOOST, F_CUT, F_NITRO, F_PROP, F_SHIELD, F_STUN, type View } from './protocol';
 import { angleDiff, TEAM_COLORS } from './sim';
-import { at, halfAt, rng, STEP_M, type Track } from './track';
+import { at, cutAt, cutLocal, halfAt, rng, STEP_M, type Track } from './track';
 
 /**
  * The low-poly 3D course, drawn the same on the big screen and on every phone: a flooded Thai
- * village under a big sky, a lane roped off with buoys, stilt houses, shophouses and temples in the
- * water, power poles with sagging wires, grandmas waving from flat roofs, item boxes, ramps, junk
- * and the rescue boats. Models come from the kit in models3d.ts: vertex colours, no textures but
- * the pixel-art boxes and the signs, everything repeated is instanced and the one-offs are merged
- * into a single mesh, so a mid-range phone keeps up.
+ * village under a big sky. The scenery (houses, trees, walls, the tunnel, bridges) is built in Blender
+ * and loaded from a file; this draws what the course and the race need on top of it: the water and
+ * the buoys along the lane, ramps, pads, currents, junk, arches, zone signs, item boxes, grandmas and
+ * the rescue boats. Vertex colours, no textures but the pixel-art boxes and the signs, everything
+ * repeated is instanced and the one-offs are merged into a single mesh, so a mid-range phone keeps up.
  */
 
 export type Cam =
@@ -64,30 +26,6 @@ const C = {
   lane: '#68a6a4',
   skyTop: '#5fa9dc',
 };
-
-const STILT: HousePal[] = [
-  { wall: '#a8744a', roof: '#9e2a17', trim: '#4a2f1c' },
-  { wall: '#c9925e', roof: '#6b4a2e', trim: '#3a2a1e' },
-  { wall: '#8c5a3a', roof: '#2f6a9e', trim: '#2a1d14' },
-];
-const SHOP: HousePal[] = [
-  { wall: '#e9d8b4', roof: '#c8432b', trim: '#cfc4a8' },
-  { wall: '#cfe0d8', roof: '#2f6fb0', trim: '#b4c4bc' },
-  { wall: '#f0c9b0', roof: '#3f8a4a', trim: '#d4ad96' },
-];
-const FLAT: HousePal[] = [
-  { wall: '#d8d2c4', roof: '#e8e2d4', trim: '#9aa0a6' },
-  { wall: '#e3cfa8', roof: '#f4ecd8', trim: '#a8a090' },
-  { wall: '#c7d3d8', roof: '#eef2f4', trim: '#8e979c' },
-];
-/** For a temple, `wall` is the colour of the upper roof tier. */
-const TEMPLE: HousePal[] = [
-  { wall: '#3f7a4a', roof: '#b8322a', trim: '#e0b13a' },
-  { wall: '#d9772b', roof: '#b8322a', trim: '#e0b13a' },
-];
-const STALL: HousePal[] = ['#d8432b', '#2f7fd0', '#3fa34d', '#e89b2d'].map((roof) => ({ wall: '', roof, trim: '' }));
-const CAR_COLORS = ['#c8432b', '#f4f4f4', '#2f6fb0', '#e8c547', '#5b636b', '#3f8a4a'];
-const UMBRELLA_COLORS = ['#d8432b', '#2f7fd0', '#f6d14a', '#3fa34d'];
 
 const mat = (color: string, extra: THREE.MeshLambertMaterialParameters = {}) =>
   new THREE.MeshLambertMaterial({ color, flatShading: true, ...extra });
@@ -108,13 +46,6 @@ export function pixelCanvas(kind: PixelKind, px = 1) {
       }
     });
   return cv;
-}
-function pixelTex(kind: PixelKind) {
-  const t = new THREE.CanvasTexture(pixelCanvas(kind));
-  t.magFilter = THREE.NearestFilter;
-  t.minFilter = THREE.NearestFilter;
-  t.colorSpace = THREE.SRGBColorSpace;
-  return t;
 }
 function bannerTex(text: string, bg: string, fg: string) {
   const cv = document.createElement('canvas');
@@ -202,6 +133,7 @@ function checkerTex() {
 interface BoatObj {
   g: THREE.Group;
   body: THREE.Group;
+  hull: THREE.Mesh;
   sparks: THREE.Mesh[];
   flame: THREE.Mesh;
   shield: THREE.Mesh;
@@ -210,6 +142,10 @@ interface BoatObj {
   shadow: THREE.Mesh;
   sirens: THREE.Mesh[];
   seats: THREE.Vector3[];
+  /** Which way the boat is actually going (it slides in a drift), from where it last was. */
+  mh: number;
+  lx: number;
+  lz: number;
 }
 
 const tmpM = new THREE.Matrix4();
@@ -218,6 +154,9 @@ const tmpS = new THREE.Vector3();
 const tmpP = new THREE.Vector3();
 const tmpE = new THREE.Euler();
 const UP = new THREE.Vector3(0, 1, 0);
+const AXIS_Z = new THREE.Vector3(0, 0, 1);
+const FOREST_FOG = new THREE.Color('#8fae7f');
+const FOREST_LIGHT = new THREE.Color('#d2ecb4');
 const SPARK = ['#8fd3f4', '#e89b2d', '#b77bff'];
 const SIREN_ON: [string, string] = ['#ff3b30', '#2f7bff'];
 const SIREN_OFF: [string, string] = ['#5a1a16', '#16285a'];
@@ -274,10 +213,23 @@ export class World {
   private orbitA = 0;
   /** The one-off static pieces (ramps, gates, bridges, poles…), merged into one mesh at the end. */
   private statics: THREE.BufferGeometry[] = [];
+  /** Course pieces from the kit file, placed once it has loaded: [name, x, y, z, turn, width scale]. */
+  private kitPlaced: [string, number, number, number, number, number][] = [];
+  /** Instanced kit pieces (buoys, junk) waiting for the kit file: the batch and the piece's name. */
+  private kitBatches: [Batch, string][] = [];
   private kit = kitMat();
   /** Textures that scroll every frame: [texture, speed in repeats per second]. */
   private flows: [THREE.Texture, number][] = [];
-  private blades: THREE.Mesh[] = [];
+  /** Windmill blades from the scenery file, turned about their own axis. */
+  private blades: THREE.Object3D[] = [];
+  /** The tunnel ceiling and the expressway over it, hidden when the camera is up above them. */
+  private roofs: THREE.Object3D[] = [];
+  private disposed = false;
+  private fog: THREE.Fog;
+  private hemi = new THREE.HemisphereLight('#eaf6ff', '#36606a', 1.5);
+  private sun = new THREE.DirectionalLight('#fff0d6', 2.0);
+  /** 0..1, how far into the flooded forest the camera is looking: greener, shadier, hazier. */
+  private forest = 0;
   private camH = 0;
   private camRoll = 0;
   private shake = 0;
@@ -294,16 +246,16 @@ export class World {
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     const map = track.map;
     this.scene.background = new THREE.Color(map.fog);
-    this.scene.fog = new THREE.Fog(map.fog, phone ? 60 : 100, phone ? 200 : 400);
+    this.fog = new THREE.Fog(map.fog, phone ? 60 : 100, phone ? 200 : 400);
+    this.scene.fog = this.fog;
     this.fov = phone ? 68 : 55;
     const far = phone ? 230 : 440;
     this.camera = new THREE.PerspectiveCamera(this.fov, 16 / 9, 0.3, far);
 
     // Key from the afternoon sun, a sky/water fill, and a cool rim from behind.
-    this.scene.add(new THREE.HemisphereLight('#eaf6ff', '#36606a', 1.5));
-    const sun = new THREE.DirectionalLight('#fff0d6', 2.0);
-    sun.position.set(-40, 80, -30);
-    this.scene.add(sun);
+    this.scene.add(this.hemi);
+    this.sun.position.set(-40, 80, -30);
+    this.scene.add(this.sun);
     const rim = new THREE.DirectionalLight('#bfe2ff', 0.6);
     rim.position.set(30, 25, 60);
     this.scene.add(rim);
@@ -338,8 +290,9 @@ export class World {
     this.scene.add(this.sky);
 
     this.buildWater();
-    this.buildBanks();
+    this.loadScenery();
     this.buildCourse();
+    this.loadKit();
     if (this.statics.length) {
       const m = new THREE.Mesh(merge(this.statics), this.kit);
       this.statics = [];
@@ -347,9 +300,10 @@ export class World {
     }
 
     const nG = track.grandmas.length + MAXSEATS * teams;
+    // Grandmas, item crates, boats, rings and anchors get their shapes when kit.glb arrives.
     this.grannies = [
-      new THREE.InstancedMesh(grandma(0), this.kit, nG),
-      new THREE.InstancedMesh(grandma(1), this.kit, nG),
+      new THREE.InstancedMesh(new THREE.BufferGeometry(), this.kit, nG),
+      new THREE.InstancedMesh(new THREE.BufferGeometry(), this.kit, nG),
     ];
     for (const m of this.grannies) {
       m.frustumCulled = false;
@@ -357,11 +311,7 @@ export class World {
     }
 
     const bx = track.boxes;
-    this.boxes = new THREE.InstancedMesh(
-      new THREE.BoxGeometry(1.4, 1.4, 1.4),
-      new THREE.MeshBasicMaterial({ map: pixelTex('box'), fog: true }),
-      bx.length,
-    );
+    this.boxes = new THREE.InstancedMesh(new THREE.BufferGeometry(), this.kit, bx.length);
     this.boxes.frustumCulled = false;
     this.scene.add(this.boxes);
     this.glow = new THREE.InstancedMesh(
@@ -372,8 +322,8 @@ export class World {
     this.glow.frustumCulled = false;
     this.scene.add(this.glow);
 
-    for (let i = 0; i < teams; i++) this.boats.push(this.makeBoat(i));
-    this.ringGeo = [lifeRing(false), lifeRing(true)];
+    for (let i = 0; i < teams; i++) this.boats.push(this.makeBoat());
+    this.ringGeo = [new THREE.BufferGeometry(), new THREE.BufferGeometry()];
     for (let i = 0; i < 16; i++) {
       const ring = new THREE.Mesh(this.ringGeo[0], this.kit);
       ring.visible = false;
@@ -396,7 +346,7 @@ export class World {
       this.waves.push(w);
       this.scene.add(w);
     }
-    const anchorGeo = anchor();
+    const anchorGeo = new THREE.BufferGeometry();
     for (let i = 0; i < 16; i++) {
       const a = new THREE.Mesh(anchorGeo, this.kit);
       a.visible = false;
@@ -481,269 +431,164 @@ export class World {
     this.statics.push(geo.clone().applyMatrix4(tmpM.compose(tmpP.set(x, y, z), tmpQ, tmpS.set(s, s, s))));
   }
 
-  private buildBanks() {
-    const t = this.track;
-    const r = rng(t.map.id.length * 7919 + 13);
-    const pick = <T>(list: T[]) => list[Math.floor(r() * list.length)]!;
-    const houses = new Map<string, { make: () => THREE.BufferGeometry; b: Batch }>();
-    const house = (kind: string, pi: number, make: () => THREE.BufferGeometry) => {
-      const key = `${kind}${pi}`;
-      let h = houses.get(key);
-      if (!h) {
-        h = { make, b: new Batch() };
-        houses.set(key, h);
-      }
-      return h.b;
-    };
-    const stilt = () => {
-      const i = Math.floor(r() * STILT.length);
-      return house('stilt', i, () => stiltHouse(STILT[i]!));
-    };
-    const shop = () => {
-      const i = Math.floor(r() * SHOP.length);
-      return house('shop', i, () => shophouse(SHOP[i]!));
-    };
-    const temple = () => {
-      const i = Math.floor(r() * TEMPLE.length);
-      return house('temple', i, () => templeHall(TEMPLE[i]!));
-    };
-    const stallB = () => {
-      const i = Math.floor(r() * STALL.length);
-      return house('stall', i, () => stall(STALL[i]!));
-    };
-    const palms = new Batch();
-    const bananas = new Batch();
-    const rounds = new Batch();
-    const rice = new Batch();
-    const weeds = new Batch();
-    const cars = new Batch();
-    const umbrellas = new Batch();
-    const tree = (x: number, z: number) => {
-      const k = r();
-      (k < 0.45 ? palms : k < 0.75 ? bananas : rounds).add(x, -0.6, z, r() * 6.28, 0.8 + r() * 0.5);
-    };
-    /** Turn a house so its front (+x) faces the lane. */
-    const face = (h: number, side: number) => h + (side < 0 ? Math.PI : 0);
+  /**
+   * Houses, trees, walls, the tunnel, bridges and the evacuation centre: built in Blender by
+   * scripts/rally-map.py and loaded from /games/rally/<map>.glb. The course is playable before it
+   * arrives; a missing file only leaves open water.
+   */
+  /**
+   * The boats, people and course pieces: built in Blender by scripts/rally-kit.py and loaded from
+   * /games/rally/kit.glb by name. Boat parts painted pure magenta take the team's colour.
+   */
+  private loadKit() {
+    new GLTFLoader().load(
+      '/games/rally/kit.glb',
+      (gltf) => {
+        if (this.disposed) return;
+        const k = new Map<string, THREE.BufferGeometry>();
+        gltf.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) k.set(o.name.replace(/^kit_/, ''), (o as THREE.Mesh).geometry);
+        });
+        const get = (name: string) => k.get(name) ?? new THREE.BufferGeometry();
+        this.grannies[0]!.geometry = get('grandma0');
+        this.grannies[1]!.geometry = get('grandma1');
+        this.boxes.geometry = get('crate');
+        this.ringGeo = [get('ring'), get('ring_big')];
+        for (const a of this.anchors) a.geometry = get('anchor');
+        this.boats.forEach((o, i) => {
+          o.hull.geometry = teamPaint(get('boat'), TEAM_COLORS[i] ?? '#888888');
+        });
+        for (const [b, name] of this.kitBatches) b.build(this.scene, get(name), this.kit);
+        const parts = this.kitPlaced
+          .filter(([name]) => k.has(name))
+          .map(([name, x, y, z, rot, sx]) => {
+            tmpQ.setFromAxisAngle(UP, rot);
+            return get(name)
+              .clone()
+              .applyMatrix4(tmpM.compose(tmpP.set(x, y, z), tmpQ, tmpS.set(sx, 1, 1)));
+          });
+        if (parts.length) this.scene.add(new THREE.Mesh(merge(parts), this.kit));
+      },
+      undefined,
+      (e) => console.warn('rally kit did not load', e),
+    );
+  }
 
-    // Grandma houses first: flat roofs at the right height.
-    const flat = new Set<number>();
-    for (const gs of t.grandmas) {
-      const key = Math.round(gs.s / 12) * 2 + (gs.side > 0 ? 1 : 0);
-      if (flat.has(key)) continue;
-      flat.add(key);
-      const p = at(t, gs.s + 1.5, gs.lat + gs.side * 1.2);
-      const i = Math.floor(r() * FLAT.length);
-      house('flat', i, () => flatHouse(FLAT[i]!)).add(p.x, 0, p.z, face(p.h, gs.side), 1, gs.y / FLAT_ROOF_Y);
-    }
+  /** A kit piece at (x, y, z) turned by rot; `sx` stretches it across the lane. */
+  private kitAt(name: string, x: number, y: number, z: number, rot: number, sx = 1) {
+    this.kitPlaced.push([name, x, y, z, rot, sx]);
+  }
 
-    for (let s = 20; s < t.length - 20; s += 9 + r() * 6) {
-      for (const side of [-1, 1] as const) {
-        const key = Math.round(s / 12) * 2 + (side > 0 ? 1 : 0);
-        if (flat.has(key) || flat.has(key - 2) || flat.has(key + 2)) continue;
-        const zone = t.map.zones[t.ZONE[Math.round(s / STEP_M)] ?? 0];
-        const decor = zone?.decor ?? 'village';
-        const half = halfAt(t, s);
-        const k = r();
-        const near = (extra: number) => at(t, s, side * (half + extra));
-        if (decor === 'temple') {
-          if (k < 0.4) {
-            const p = near(8 + r() * 2);
-            temple().add(p.x, 0, p.z, face(p.h, side));
-          } else if (k < 0.75) {
-            const p = near(5 + r() * 3);
-            stilt().add(p.x, 0, p.z, face(p.h, side));
-          } else {
-            const p = near(5 + r() * 8);
-            rounds.add(p.x, -0.6, p.z, r() * 6.28, 1 + r() * 0.4);
+  private loadScenery() {
+    new GLTFLoader().load(
+      `/games/rally/${this.track.map.id}.glb`,
+      (gltf) => {
+        if (this.disposed) return;
+        gltf.scene.traverse((o) => {
+          if ((o as THREE.Mesh).isMesh) {
+            (o as THREE.Mesh).material = this.kit;
+            o.frustumCulled = !(o as THREE.InstancedMesh).isInstancedMesh;
           }
-        } else if (decor === 'market') {
-          const p = near(2.1);
-          stallB().add(p.x, 0, p.z, face(p.h, side));
-          const q = near(7.5 + r());
-          shop().add(q.x, 0, q.z, face(q.h, side));
-          if (r() < 0.4) {
-            const u = at(t, s + 4, side * (half + 4.5));
-            umbrellas.add(u.x, 0, u.z, r() * 6.28, 1, 1, pick(UMBRELLA_COLORS));
-          }
-        } else if (decor === 'fields') {
-          if (k < 0.45) {
-            const p = near(4 + r() * 16);
-            tree(p.x, p.z);
-          } else if (k < 0.6) {
-            const p = near(10 + r() * 6);
-            stilt().add(p.x, 0, p.z, face(p.h, side));
-          }
-        } else if (decor === 'bridge') {
-          const p = near(5.2 + r() * 2);
-          shop().add(p.x, 0, p.z, face(p.h, side), 1, k < 0.5 ? 1.3 : 1);
-        } else if (k < 0.6) {
-          const p = near(5 + r() * 3);
-          stilt().add(p.x, 0, p.z, face(p.h, side));
-        } else if (k < 0.85) {
-          const p = near(5.2 + r() * 2);
-          shop().add(p.x, 0, p.z, face(p.h, side));
-        } else {
-          const p = near(4 + r() * 5);
-          tree(p.x, p.z);
-        }
-        if (decor !== 'market' && r() < 0.4) {
-          const q = at(t, s + 4, side * (half + 11 + r() * 9));
-          tree(q.x, q.z);
-        }
-        // Water hyacinth drifting along the lane edge, and the odd car under the flood.
-        if (r() < 0.55) {
-          const q = at(t, s + r() * 6, side * (half + 1 + r() * 2.5));
-          weeds.add(q.x, 0, q.z, r() * 6.28, 0.8 + r() * 0.6);
-        }
-        if ((decor === 'village' || decor === 'bridge') && r() < 0.18) {
-          const q = at(t, s + 5, side * (half + 2.6 + r() * 1.5));
-          cars.add(q.x, -0.2, q.z, q.h + (r() - 0.5) * 0.8, 1, 1, pick(CAR_COLORS));
-        }
-      }
-    }
-
-    // Flooded rice fields: tufts in rows out to the horizon.
-    for (let s = 0; s < t.length; s += this.phone ? 5 : 2.6) {
-      const zone = t.map.zones[t.ZONE[Math.round(s / STEP_M)] ?? 0];
-      if (zone?.decor !== 'fields') continue;
-      const half = halfAt(t, s);
-      for (const side of [-1, 1])
-        for (let i = 0; i < (this.phone ? 3 : 6); i++) {
-          const q = at(t, s + r() * 2, side * (half + 2.5 + r() * 34));
-          rice.add(q.x, 0, q.z, r() * 6.28, 0.8 + r() * 0.5);
-        }
-    }
-
-    // A second row of houses behind the first, for a fuller skyline on the big screen.
-    if (!this.phone)
-      for (let s = 30; s < t.length; s += 15 + r() * 10)
-        for (const side of [-1, 1] as const) {
-          const p = at(t, s, side * (halfAt(t, s) + 19 + r() * 10));
-          (r() < 0.5 ? shop() : stilt()).add(p.x, 0, p.z, face(p.h, side), 1, 0.9 + r() * 0.4);
-        }
-
-    for (const { make, b } of houses.values()) b.build(this.scene, make(), this.kit);
-    palms.build(this.scene, palm(), this.kit);
-    bananas.build(this.scene, banana(), this.kit);
-    rounds.build(this.scene, roundTree(), this.kit);
-    rice.build(this.scene, riceTuft(), this.kit);
-    weeds.build(this.scene, hyacinth(), this.kit);
-    cars.build(this.scene, sunkenCar(), this.kit);
-    umbrellas.build(this.scene, umbrella(), this.kit);
-
-    // Power poles with sagging wires along the village, market and bridge stretches.
-    const poleA = pole(false);
-    const poleB = pole(true);
-    const wire: number[] = [];
-    let prev: THREE.Vector3[] | null = null;
-    for (let s = 40; s < t.length - 40; s += 30) {
-      const zone = t.map.zones[t.ZONE[Math.round(s / STEP_M)] ?? 0];
-      if (zone?.decor === 'fields' || zone?.decor === 'temple') {
-        prev = null;
-        continue;
-      }
-      const p = at(t, s, halfAt(t, s) + 2.6);
-      this.stat(r() < 0.25 ? poleB : poleA, p.x, -1, p.z, p.h);
-      const tips = [-0.85, 0, 0.85].map(
-        (dz) => new THREE.Vector3(p.x + Math.sin(p.h) * dz, 6.2, p.z + Math.cos(p.h) * dz),
-      );
-      if (prev)
-        tips.forEach((b, w) => {
-          const a = prev![w]!;
-          for (let i = 0; i < 6; i++) {
-            for (const f of [i / 6, (i + 1) / 6]) {
-              const sag = Math.sin(Math.PI * f) * 0.9;
-              wire.push(a.x + (b.x - a.x) * f, a.y - sag, a.z + (b.z - a.z) * f);
-            }
+          if (o.name.startsWith('I_roof')) this.roofs.push(o);
+          if (o.name.startsWith('spin_')) {
+            o.userData.q = o.quaternion.clone();
+            this.blades.push(o);
           }
         });
-      prev = tips;
-    }
-    poleA.dispose();
-    poleB.dispose();
-    if (wire.length) {
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(wire, 3));
-      const lines = new THREE.LineSegments(g, new THREE.LineBasicMaterial({ color: '#2a2a2a' }));
-      lines.frustumCulled = false;
-      this.scene.add(lines);
-    }
-
-    // Golden chedis rising behind the temple grounds.
-    const ch = chedi();
-    let lastChedi = -999;
-    for (let s = 60; s < t.length; s += 20) {
-      const zone = t.map.zones[t.ZONE[Math.round(s / STEP_M)] ?? 0];
-      if (zone?.decor !== 'temple' || s - lastChedi < 160) continue;
-      lastChedi = s;
-      const side = lastChedi % 2 ? 1 : -1;
-      const p = at(t, s, side * (halfAt(t, s) + 22));
-      this.stat(ch, p.x, -0.6, p.z, p.h);
-    }
-    ch.dispose();
+        this.scene.add(gltf.scene);
+      },
+      undefined,
+      (e) => console.warn('rally scenery did not load', e),
+    );
   }
 
   private buildCourse() {
     const t = this.track;
-    // Buoys on both edges of the lane, joined by a floating rope.
+    // Buoys on both edges of the lane, joined by a floating rope, open at the mouths of the shortcuts.
     const buoys = [new Batch(), new Batch()];
+    const ropeMat = new THREE.LineBasicMaterial({ color: '#f4ecd8' });
     for (const side of [-1, 1]) {
-      const rope: number[] = [];
-      for (let s = 0; s < t.length; s += 8) {
+      const gaps = t.cuts
+        .filter((c) => c.side === side)
+        .flatMap((c) => [c.s0, c.s1].map((m): [number, number] => [m - c.half - 0.5, m + c.half + 0.5]));
+      const stops: number[] = gaps.flat();
+      for (let s = 0; s < t.length; s += 8) if (!gaps.some(([a, b]) => s > a - 3 && s < b + 3)) stops.push(s);
+      stops.sort((a, b) => a - b);
+      let rope: number[] = [];
+      const lay = () => {
+        const g = new THREE.BufferGeometry();
+        g.setAttribute('position', new THREE.Float32BufferAttribute(rope, 3));
+        const line = new THREE.Line(g, ropeMat);
+        line.frustumCulled = false;
+        this.scene.add(line);
+        rope = [];
+      };
+      for (const s of stops) {
         const p = at(t, s, side * (halfAt(t, s) + 0.2));
         buoys[Math.round(s / 8) % 2]!.add(p.x, 0.1, p.z, 0);
         rope.push(p.x, 0.22, p.z);
+        if (gaps.some(([a]) => a === s)) lay();
       }
-      const g = new THREE.BufferGeometry();
-      g.setAttribute('position', new THREE.Float32BufferAttribute(rope, 3));
-      const line = new THREE.Line(g, new THREE.LineBasicMaterial({ color: '#f4ecd8' }));
-      line.frustumCulled = false;
-      this.scene.add(line);
+      lay();
     }
-    buoys[0]!.build(this.scene, buoy('#e8402b'), this.kit);
-    buoys[1]!.build(this.scene, buoy('#f39a1e'), this.kit);
+    this.kitBatches.push([buoys[0]!, 'buoy0'], [buoys[1]!, 'buoy1']);
 
-    // Ramps: yellow ramps with chevrons on the water ahead, earth dikes across the fields, the weir.
+    // Ramps: yellow ramps with chevrons on the water ahead, the fallen log between the trees, the
+    // fallen shop sign that leaps the roofs, earth dikes across the fields, the weir. Ramps, dikes
+    // and the weir are slices lined up across their width, stretched a little to fit it.
+    const across = (name: string, s: number, y: number, lo: number, hi: number, slice: number) => {
+      const p = at(t, s, 0);
+      const n = Math.max(1, Math.round((hi - lo) / slice));
+      for (let i = 0; i < n; i++) {
+        const l = lo + ((i + 0.5) * (hi - lo)) / n;
+        this.kitAt(name, p.x - Math.cos(p.h) * l, y, p.z + Math.sin(p.h) * l, p.h, (hi - lo) / (n * slice));
+      }
+      return p;
+    };
     for (const rp of t.ramps) {
       const mid = (rp.lo + rp.hi) / 2;
+      const half = halfAt(t, rp.s);
       if (rp.size === 0) {
+        // Alternate red and white flags along the bank.
         const p = at(t, rp.s - 3.4, 0);
-        const g = dike(halfAt(t, rp.s) * 2 + 3);
-        this.stat(g, p.x, -0.1, p.z, p.h);
-        g.dispose();
+        const n = Math.max(1, Math.round((half * 2 + 3) / 3));
+        const w = (half * 2 + 3) / n;
+        for (let i = 0; i < n; i++) {
+          const l = -half - 1.5 + (i + 0.5) * w;
+          this.kitAt(`dike${i % 2}`, p.x - Math.cos(p.h) * l, -0.1, p.z + Math.sin(p.h) * l, p.h, w / 3);
+        }
         continue;
       }
       if (rp.size === 2) {
-        const p = at(t, rp.s - 8, 0);
-        const g = weir(halfAt(t, rp.s) * 2 + 0.5);
-        this.stat(g, p.x, -0.15, p.z, p.h);
-        g.dispose();
+        const w = half + 0.25;
+        const p = across('weir', rp.s - 8, -0.15, -w, w, 2.4);
+        for (const l of [-w - 0.8, w + 0.8])
+          this.kitAt('weir_wall', p.x - Math.cos(p.h) * l, -0.15, p.z + Math.sin(p.h) * l, p.h);
+      } else if (rp.size === 3) {
+        const p = at(t, rp.s - 6, mid);
+        this.kitAt('log', p.x, 0, p.z, p.h);
+      } else if (rp.to !== undefined) {
+        // A leap's sign points over the roofs to where it lands.
+        const p = at(t, rp.s - 5.5, mid);
+        const to = at(t, rp.to, 0);
+        const h = p.h + angleDiff(Math.atan2(to.x - p.x, to.z - p.z), p.h) * 0.4;
+        this.kitAt('sign', p.x, -0.05, p.z, h, (rp.hi - rp.lo) / 4.5);
       } else {
-        const p = at(t, rp.s - 5, mid);
-        const g = ramp(rp.hi - rp.lo);
-        this.stat(g, p.x, -0.1, p.z, p.h);
-        g.dispose();
+        across('ramp_deck', rp.s - 5, -0.1, rp.lo, rp.hi, 1.4);
+        const p = at(t, rp.s - 5, 0);
+        for (const l of [rp.lo, rp.hi])
+          this.kitAt('ramp_side', p.x - Math.cos(p.h) * l, -0.1, p.z + Math.sin(p.h) * l, p.h);
       }
       const lats = rp.size === 2 ? [-6, 0, 6] : [mid];
       for (const back of rp.size === 2 ? [20, 26, 32] : [14, 18])
         for (const l of lats) {
           const q = at(t, rp.s - back, l);
-          const chev = merge([
-            part(new THREE.BoxGeometry(2.4, 0.05, 0.6), '#f6d14a', { p: [-0.85, 0, 0], r: [0, -0.7, 0] }),
-            part(new THREE.BoxGeometry(2.4, 0.05, 0.6), '#f6d14a', { p: [0.85, 0, 0], r: [0, 0.7, 0] }),
-          ]);
-          this.stat(chev, q.x, 0.06, q.z, q.h);
-          chev.dispose();
+          this.kitAt('chevron', q.x, 0.06, q.z, q.h);
         }
     }
 
     // Boost pads: a dark plate with a yellow frame, and chevrons that stream forward on top.
     if (t.pads.length) {
-      const frame = merge([
-        part(new THREE.BoxGeometry(3.6, 0.06, 5.4), '#173a7a'),
-        part(new THREE.BoxGeometry(0.25, 0.1, 5.4), '#ffd23f', { p: [-1.8, 0.02, 0] }),
-        part(new THREE.BoxGeometry(0.25, 0.1, 5.4), '#ffd23f', { p: [1.8, 0.02, 0] }),
-      ]);
       const tex = chevronTex();
       tex.repeat.set(1, 2.5);
       this.flows.push([tex, -2.2]);
@@ -753,11 +598,10 @@ export class World {
         t.pads.length,
       );
       t.pads.forEach((pd, i) => {
-        this.stat(frame, pd.x, 0.02, pd.z, pd.h);
+        this.kitAt('pad', pd.x, 0.02, pd.z, pd.h);
         tmpQ.setFromAxisAngle(UP, pd.h);
         glow.setMatrixAt(i, tmpM.compose(tmpP.set(pd.x, 0.1, pd.z), tmpQ, tmpS.set(1, 1, 1)));
       });
-      frame.dispose();
       this.scene.add(glow);
     }
 
@@ -809,13 +653,11 @@ export class World {
       this.scene.add(tint);
     }
 
-    this.buildSetPieces();
-
     // Floating junk
     [0, 1, 2].forEach((ki) => {
       const b = new Batch();
       for (const d of t.debris.filter((x) => x.kind === ki)) b.add(d.x, 0.15, d.z, d.s, d.r / 1.4);
-      b.build(this.scene, junk(ki), this.kit);
+      this.kitBatches.push([b, `junk${ki}`]);
     });
 
     // Start and finish: inflatable arches with banners, a chequered line at the finish.
@@ -848,7 +690,7 @@ export class World {
       }
     };
     gate(16, 'เริ่ม · ซิ่งกู้ภัย!', '#2f7fd0', false);
-    gate(t.length - 30, 'เส้นชัย · ศูนย์อพยพ', '#3fa34d', true);
+    gate(t.finish, 'เส้นชัย · ศูนย์อพยพ', '#3fa34d', true);
 
     // A blue sign ahead of each new zone, so players know where they are.
     for (let i = 1; i < t.n; i++) {
@@ -873,149 +715,14 @@ export class World {
       board.rotation.y = p.h;
       this.scene.add(board);
     }
-
-    // The evacuation centre on a hill past the line.
-    const end = at(t, t.length + 30, 0);
-    const hill = merge([
-      part(new THREE.CylinderGeometry(18, 34, 6, 9), '#5e8a4a'),
-      part(new THREE.CylinderGeometry(17.5, 18, 0.4, 9), '#7aa85a', { p: [0, 3.1, 0] }),
-    ]);
-    this.stat(hill, end.x, 0, end.z, 0);
-    hill.dispose();
-    for (let i = 0; i < 5; i++) {
-      const tent = merge([
-        part(new THREE.ConeGeometry(3, 2.8, 4), i % 2 ? '#f4ecd8' : '#2f7fd0', { r: [0, Math.PI / 4, 0] }),
-        part(new THREE.BoxGeometry(1.2, 1.6, 0.1), '#1d1b18', { p: [0, -0.6, 2.05] }),
-      ]);
-      const p = at(t, t.length + 24 + (i % 2) * 7, (i - 2) * 6);
-      this.stat(tent, p.x, 4.7, p.z, p.h + Math.PI);
-      tent.dispose();
-    }
-    {
-      const p = at(t, t.length + 14, 9);
-      const flag = merge([
-        part(new THREE.CylinderGeometry(0.08, 0.08, 9, 5), '#d8d8d8', { p: [0, 4.5, 0] }),
-        part(new THREE.BoxGeometry(0.05, 1.2, 2), '#ff5a1f', { p: [0, 8.3, 1] }),
-      ]);
-      this.stat(flag, p.x, 3.2, p.z, p.h);
-      flag.dispose();
-    }
-
-    // Two concrete bridges over the last stretch, with railings and lamps.
-    for (const s of t.map.bridges) {
-      const w = halfAt(t, s) + 4;
-      const p = at(t, s, 0);
-      const P: THREE.BufferGeometry[] = [
-        part(new THREE.BoxGeometry(w * 2 + 4, 0.8, 5), '#b9c1c8', { p: [0, 6, 0] }),
-        part(new THREE.BoxGeometry(w * 2 + 4, 0.3, 5.2), '#8b939b', { p: [0, 5.5, 0] }),
-      ];
-      for (const z of [-2.45, 2.45]) {
-        P.push(part(new THREE.BoxGeometry(w * 2 + 4, 0.12, 0.14), '#e8e8e8', { p: [0, 7.3, z] }));
-        for (let x = -w - 2; x <= w + 2; x += 1.6)
-          P.push(part(new THREE.BoxGeometry(0.12, 0.9, 0.12), '#e8e8e8', { p: [x, 6.85, z] }));
-      }
-      for (const sx of [-1, 1]) {
-        P.push(part(new THREE.BoxGeometry(1.4, 7, 4), '#8b939b', { p: [sx * w, 2.5, 0] }));
-        P.push(part(new THREE.CylinderGeometry(0.08, 0.08, 3, 5), '#5b636b', { p: [sx * (w - 2), 7.9, 2.3] }));
-        P.push(part(new THREE.BoxGeometry(0.5, 0.25, 0.35), '#fff3b0', { p: [sx * (w - 2), 9.4, 2.3] }));
-      }
-      const g = merge(P);
-      this.stat(g, p.x, 0, p.z, p.h);
-      g.dispose();
-    }
   }
 
-  /** What makes each stretch look its own: flags, washing lines, lanterns, windmills, corner boards. */
-  private buildSetPieces() {
-    const t = this.track;
-    const r = rng(t.map.id.length * 31 + 7);
-    const zoneAt = (s: number) => t.map.zones[t.ZONE[Math.round(s / STEP_M)] ?? 0]?.decor;
-    const across = (s: number, g: (w: number) => THREE.BufferGeometry) => {
-      const w = (halfAt(t, s) + 2.2) * 2;
-      const p = at(t, s, 0);
-      // The pieces span local x; turn them so x runs across the lane.
-      const geo = g(w);
-      this.stat(geo, p.x, 0, p.z, p.h);
-      geo.dispose();
-    };
-    let lastWash = -99;
-    let lastLantern = -99;
-    let lastFlag = -99;
-    for (let s = 30; s < t.length - 40; s += 2) {
-      const d = zoneAt(s);
-      if (t.ramps.some((q) => Math.abs(q.s - s) < 10)) continue;
-      if (d === 'temple' && s - lastFlag > 34 && s < 330) {
-        lastFlag = s;
-        across(s, bunting);
-      } else if (d === 'village' && halfAt(t, s) < 9.5 && s - lastWash > 17 + r() * 10) {
-        lastWash = s;
-        across(s, (w) => laundry(w, r));
-      } else if (d === 'market' && s - lastLantern > 22) {
-        lastLantern = s;
-        across(s, lanterns);
-      }
-    }
-    // Sellers' boats moored along the market banks, and scarecrows out in the fields.
-    const boats = new Batch();
-    const crows = new Batch();
-    for (let s = 20; s < t.length; s += 7 + r() * 6) {
-      const d = zoneAt(s);
-      const side = r() < 0.5 ? -1 : 1;
-      if (d === 'market' && r() < 0.8) {
-        const p = at(t, s, side * (halfAt(t, s) + 1.6));
-        boats.add(p.x, 0, p.z, p.h + (r() < 0.5 ? 0 : Math.PI));
-      } else if (d === 'fields' && r() < 0.5) {
-        const p = at(t, s, side * (halfAt(t, s) + 6 + r() * 26));
-        crows.add(p.x, 0, p.z, r() * 6);
-      }
-    }
-    boats.build(this.scene, sampan(), this.kit);
-    crows.build(this.scene, scarecrow(), this.kit);
-    // Two spinning windmills mark the fields.
-    let seen = 0;
-    for (let s = 0; s < t.length && seen < 2; s += 10) {
-      if (zoneAt(s) !== 'fields' || zoneAt(s - 60) !== 'fields') continue;
-      if (seen === 1 && s < 1780) continue;
-      const side = seen ? 1 : -1;
-      const p = at(t, s, side * (halfAt(t, s) + 12));
-      const tower = windmillTower();
-      this.stat(tower, p.x, 0, p.z, p.h + Math.PI);
-      tower.dispose();
-      const bl = new THREE.Mesh(windmillBlades(), this.kit);
-      // The blades face the boats coming up, the tail vane points away.
-      bl.position.set(p.x - Math.sin(p.h) * 0.9, 11.2, p.z - Math.cos(p.h) * 0.9);
-      bl.rotation.y = p.h;
-      bl.rotation.order = 'YXZ';
-      this.blades.push(bl);
-      this.scene.add(bl);
-      seen++;
-      s += 200;
-    }
-    // Yellow corner boards on the outside of the sharp bends.
-    let s0 = 0;
-    const boards = [new Batch(), new Batch()];
-    for (const [len, turn] of t.map.segs) {
-      if (Math.abs(turn) >= 50 && Math.abs(turn) / len > 0.75) {
-        const dir = turn > 0 ? 1 : -1;
-        for (const u of [0.35, 0.7]) {
-          const s = s0 + len * u;
-          const p = at(t, s, -dir * (halfAt(t, s) + 1.6));
-          // Face the boats coming round, a little into the bend.
-          boards[dir > 0 ? 0 : 1]!.add(p.x, 0, p.z, p.h + dir * 0.25);
-        }
-      }
-      s0 += len;
-    }
-    boards[0]!.build(this.scene, arrowBoard(1), this.kit);
-    boards[1]!.build(this.scene, arrowBoard(-1), this.kit);
-  }
-
-  private makeBoat(team: number): BoatObj {
-    const color = TEAM_COLORS[team] ?? '#888888';
+  private makeBoat(): BoatObj {
     const g = new THREE.Group();
     const body = new THREE.Group();
     g.add(body);
-    body.add(new THREE.Mesh(boatModel(color), this.kit));
+    const hull = new THREE.Mesh(new THREE.BufferGeometry(), this.kit);
+    body.add(hull);
     const sirenGeo = new THREE.BoxGeometry(0.28, 0.16, 0.22);
     const sirens = SIREN_OFF.map((c, i) => {
       const m = new THREE.Mesh(sirenGeo, new THREE.MeshBasicMaterial({ color: c }));
@@ -1092,7 +799,7 @@ export class World {
         new THREE.Vector3(i % 2 ? -0.55 : 0.55, 0.75 + Math.floor(i / 6) * 0.9, -0.5 - Math.floor((i % 6) / 2) * 0.62),
       );
     this.scene.add(g);
-    return { g, body, sparks, flame, shield, prop, wake, shadow, sirens, seats };
+    return { g, body, hull, sparks, flame, shield, prop, wake, shadow, sirens, seats, mh: 0, lx: NaN, lz: NaN };
   }
 
   setView(v: View) {
@@ -1131,11 +838,18 @@ export class World {
       if (!o) return;
       o.g.position.set(b.x, b.y, b.z);
       o.g.rotation.y = b.yaw;
+      const mx = b.x - o.lx;
+      const mz = b.z - o.lz;
+      if (!(mx * mx + mz * mz < 1)) {
+        o.mh = mx * mx + mz * mz < 25 ? Math.atan2(mx, mz) : b.yaw;
+        o.lx = b.x;
+        o.lz = b.z;
+      }
       // Lean into drifts and bob on the water.
       const lean = b.drift * 0.18 + (b.f & F_STUN ? Math.sin(t * 30) * 0.08 : 0);
       o.body.rotation.z += (lean - o.body.rotation.z) * Math.min(1, dt * 8);
-      // Swing the hull further into the bend while drifting, so the slide reads from behind.
-      o.body.rotation.y += (-b.drift * 0.38 - o.body.rotation.y) * Math.min(1, dt * 7);
+      // The hull really slides now; a little extra swing still sells it.
+      o.body.rotation.y += (-b.drift * 0.12 - o.body.rotation.y) * Math.min(1, dt * 7);
       o.body.rotation.x = b.y > 0.05 ? -0.15 : Math.sin(t * 3 + i) * 0.025 - Math.min(0.08, b.spd * 0.003);
       o.body.position.y = b.y > 0.05 ? 0 : Math.sin(t * 2.4 + i * 1.7) * 0.06;
       const lv = b.lv;
@@ -1280,14 +994,26 @@ export class World {
           this.camH = b.yaw;
           this.camRoll = 0;
         }
-        this.camH += angleDiff(b.yaw, this.camH) * (1 - Math.exp(-dt * (b.drift ? 3.2 : 5.5)));
+        // Behind where the boat is going, not where its nose points: a drift shows the hull sideways.
+        const mh = b.spd > 4 ? (this.boats[cam.team]?.mh ?? b.yaw) : b.yaw;
+        this.camH += angleDiff(mh, this.camH) * (1 - Math.exp(-dt * 4.5));
         const cx = Math.sin(this.camH);
         const cz = Math.cos(this.camH);
         const back = cam.far ? 11 : 6.6;
         const up = cam.far ? 5.2 : 2.7;
         const swing = -b.drift * 0.9;
         pos.set(b.x - cx * back - cz * swing, b.y * 0.7 + up, b.z - cz * back + cx * swing);
-        look.set(b.x + dx * 9, b.y * 0.85 + 1.3, b.z + dz * 9);
+        look.set(b.x + cx * 9, b.y * 0.85 + 1.3, b.z + cz * 9);
+        // In a narrow shortcut: close behind, under its low roof, on its centre line clear of the posts.
+        const c = b.f & F_CUT ? this.track.cuts.find((c) => Math.abs(cutLocal(c, b.x, b.z).d) < c.half + 2) : null;
+        if (c) {
+          const u = cutLocal(c, b.x, b.z).u;
+          const p = cutAt(c, u - 4.4, 0);
+          const l = cutAt(c, u + 9, 0);
+          pos.set(p.x, b.y * 0.7 + 2.5, p.z);
+          look.set(l.x, 1.3, l.z);
+          this.camH = c.h;
+        }
         fov = (this.phone ? 76 : 62) + Math.max(0, Math.min(7, (b.spd - 14) * 0.6));
         if (b.f & F_BOOST) fov += 5;
         if (b.f & F_NITRO) fov += 9;
@@ -1362,11 +1088,39 @@ export class World {
     this.sky.position.set(this.camera.position.x, 0, this.camera.position.z);
     if (this.clouds) this.clouds.rotation.y = this.time * 0.004;
     for (const [tex, v] of this.flows) tex.offset.y = (this.time * v) % 1;
-    for (const b of this.blades) b.rotation.z = this.time * 1.6;
+    for (const b of this.blades)
+      b.quaternion.copy(b.userData.q).multiply(tmpQ.setFromAxisAngle(AXIS_Z, this.time * 1.6));
+    const above = this.camera.position.y > 7.2;
+    for (const o of this.roofs) o.visible = !above;
+    this.atmosphere(dt);
     this.renderer.render(this.scene, this.camera);
   }
 
+  /** Under the forest canopy the light turns green and shady and the haze closes in. */
+  private atmosphere(dt: number) {
+    const t = this.track;
+    let best = 0;
+    let bd = Infinity;
+    for (let i = 0; i < t.n; i += 2) {
+      const d = ((t.X[i] ?? 0) - this.camLook.x) ** 2 + ((t.Z[i] ?? 0) - this.camLook.z) ** 2;
+      if (d < bd) {
+        bd = d;
+        best = i;
+      }
+    }
+    const want = t.map.zones[t.ZONE[best] ?? 0]?.decor === 'forest' && bd < 60 * 60 ? 1 : 0;
+    this.forest += (want - this.forest) * Math.min(1, dt * 1.2);
+    const f = this.forest;
+    this.fog.color.set(t.map.fog).lerp(FOREST_FOG, f * 0.75);
+    this.fog.near = (this.phone ? 60 : 100) * (1 - 0.55 * f);
+    this.fog.far = (this.phone ? 200 : 400) * (1 - 0.5 * f);
+    this.hemi.color.set('#eaf6ff').lerp(FOREST_LIGHT, f);
+    this.hemi.intensity = 1.5 - 0.3 * f;
+    this.sun.intensity = 2.0 - 0.7 * f;
+  }
+
   dispose() {
+    this.disposed = true;
     const seen = new Set<unknown>();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -1388,6 +1142,17 @@ export class World {
 }
 
 const MAXSEATS = 10;
+
+/** A copy of a kit piece with its pure magenta parts painted `hex`. */
+function teamPaint(geo: THREE.BufferGeometry, hex: string) {
+  const g = geo.clone();
+  const c = g.attributes.color as THREE.BufferAttribute | undefined;
+  const team = new THREE.Color(hex);
+  if (c)
+    for (let i = 0; i < c.count; i++)
+      if (c.getX(i) > 0.95 && c.getY(i) < 0.05 && c.getZ(i) > 0.95) c.setXYZ(i, team.r, team.g, team.b);
+  return g;
+}
 
 /** In-between of two views, for smooth motion between network frames. */
 export function lerpView(a: View, b: View, k: number): View {

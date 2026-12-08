@@ -1,6 +1,6 @@
 import { DRIVER_ITEMS, type DriverItem, draw, ITEMS, THROWER_ITEMS, type ThrowerItem } from './items';
 import type { MapId } from './maps';
-import { at, buildTrack, halfAt, headingAt, inCurrent, locate, rng, type Track } from './track';
+import { at, buildTrack, cutAt, cutLocal, cutS, halfAt, headingAt, inCurrent, locate, rng, type Track } from './track';
 
 /**
  * ซิ่งกู้ภัย! on the big screen. Teams of two race one boat down a single flooded route: the driver
@@ -19,12 +19,21 @@ export const BOOST = 34;
 export const ACC = 9;
 export const BRAKE_SPD = 7;
 export const WALL = 1.6;
+/** How close a boat's centre gets to the walls of a shortcut. */
+export const CUT_WALL = 1;
 export const DECK = 6;
 export const RING_T = 0.55;
-export const CATCH = 2.4;
-export const BIG_CATCH = 4.2;
+export const CATCH = 3;
+export const BIG_CATCH = 5;
 export const ROPE_MAX = 18;
-export const NITRO_T = 1.5;
+export const NITRO_T = 2;
+/** A ring that lands this close to a waiting grandma (× the catch radius) goes to her. */
+export const MAGNET = 2;
+/** A hull for bumping: two circles of radius HULL_R, HULL_OFF ahead and behind the middle. */
+const HULL_R = 1.3;
+const HULL_OFF = 1.0;
+/** Seconds of a good drift to fill the nitro gauge once. */
+const GAUGE_T = 4.5;
 export const COMBO_CAP = 600;
 export const PLACE_PTS = [400, 300, 220, 160, 130, 100, 70, 40];
 export const GRANDMA_PTS = 150;
@@ -100,6 +109,24 @@ export interface Boat {
   airT: number;
   tricks: number;
   trickT: number;
+  /** Size of the ramp this jump left from; a super jump is a weir jump on nitro. */
+  jump: number;
+  superAir: boolean;
+  /** Flying a leap over the roofs: a straight line to where it lands. */
+  leap: {
+    x0: number;
+    z0: number;
+    x1: number;
+    z1: number;
+    s0: number;
+    s1: number;
+    h: number;
+    t: number;
+    T: number;
+    g: number;
+  } | null;
+  /** The shortcut the boat is in, −1 when on the main lane. */
+  sc: number;
   /** −1 / 1 while drifting that way, 0 when not. */
   drift: number;
   charge: number;
@@ -107,6 +134,8 @@ export interface Boat {
   nitro: number;
   charges: number;
   spin: number;
+  /** Seconds before another bump can slow this boat (so a scrape isn't a string of bumps). */
+  bump: number;
   stun: number;
   rev: number;
   fog: number;
@@ -382,6 +411,7 @@ export class RallySim {
       'boost',
       'nitro',
       'spin',
+      'bump',
       'stun',
       'rev',
       'fog',
@@ -424,12 +454,15 @@ export class RallySim {
     const rate = b.spd < target ? (fast || carried ? ACC * 2.5 : ACC) : d.br ? 22 : 6;
     b.spd += Math.sign(target - b.spd) * Math.min(Math.abs(target - b.spd), rate * dt);
 
-    // Drifting: needs the button, a turn and some speed. Switching sides mid-drift keeps the charge.
+    // Drifting: needs the button, a turn and some speed. The nose kicks into the bend and the hull
+    // slides round it, tighter than steering alone; the slide fills the nitro gauge, and letting go
+    // gives a boost by how long it lasted. Switching sides mid-drift keeps the charge.
     if (!b.air && !out) {
       if (b.drift === 0) {
-        if (d.dr && Math.abs(st) > 0.3 && b.spd > 12) {
+        if (d.dr && Math.abs(st) > 0.3 && b.spd > 10) {
           b.drift = Math.sign(st);
           b.charge = 0;
+          b.h -= b.drift * 0.15;
         }
       } else if (!d.dr || b.spd < 8) {
         this.endDrift(b);
@@ -443,47 +476,43 @@ export class RallySim {
     }
     if (b.air) b.drift = 0;
 
-    const grip = b.drift !== 0 ? 1.6 : b.air ? 0.3 : 4.5;
+    const grip = b.drift !== 0 ? 3.2 : b.air ? 0.3 : 4.5;
     const turnScale = Math.max(0.3, Math.min(1, b.spd / 12));
     let yaw = st * 1.5 * turnScale;
-    if (b.drift !== 0) yaw = (b.drift * 1.05 + st * 0.55) * turnScale;
+    // Into the bend 2.1 rad/s, hands off 1.3, steering out 0.5: the slide is held, its line steered.
+    if (b.drift !== 0) yaw = b.drift * (1.3 + 0.8 * Math.max(-1, Math.min(1, st * b.drift))) * turnScale;
     if (b.air) yaw *= 0.4;
+    if (b.drift !== 0) {
+      const slip = Math.abs(angleDiff(Math.atan2(b.vx, b.vz), b.h));
+      b.charges = Math.min(3, b.charges + (dt / GAUGE_T) * Math.min(1, slip / 0.35) * Math.min(1, b.spd / MAXSPD));
+    }
     b.h -= yaw * dt;
     if (b.spin > 0) b.h += 9 * dt * (b.team % 2 ? 1 : -1);
 
-    const dx = Math.sin(b.h);
-    const dz = Math.cos(b.h);
-    const k = 1 - Math.exp(-grip * dt);
-    b.vx += (dx * b.spd - b.vx) * k;
-    b.vz += (dz * b.spd - b.vz) * k;
-    b.x += b.vx * dt;
-    b.z += b.vz * dt;
-
     const prevS = b.s;
-    const loc = locate(tr, b.x, b.z, b.s);
-    b.s = loc.s;
-    b.lat = loc.lat;
-
-    // Banks: slide along them, lose a little speed on a real knock.
-    const lim = halfAt(tr, b.s) - WALL;
-    if (Math.abs(b.lat) > lim) {
-      const side = Math.sign(b.lat);
-      const p = at(tr, b.s, side * lim);
-      b.x = p.x;
-      b.z = p.z;
-      b.lat = side * lim;
-      const rx = -Math.cos(p.h);
-      const rz = Math.sin(p.h);
-      const vl = b.vx * rx + b.vz * rz;
-      if (vl * side > 0) {
-        b.vx -= rx * vl * 1.4;
-        b.vz -= rz * vl * 1.4;
-        if (Math.abs(vl) > 4) b.spd *= 0.85;
-        else b.spd *= 1 - 0.6 * dt;
-      }
+    if (b.leap) {
+      // A leap: straight over the roofs to the landing spot, turning to it, then to the lane there.
+      const L = b.leap;
+      L.t += dt;
+      const u = Math.min(1, L.t / L.T);
+      b.h += angleDiff(u < 0.6 ? L.h : headingAt(tr, L.s1), b.h) * Math.min(1, dt * 4);
+      b.vx = (L.x1 - L.x0) / L.T;
+      b.vz = (L.z1 - L.z0) / L.T;
+      b.x = L.x0 + (L.x1 - L.x0) * u;
+      b.z = L.z0 + (L.z1 - L.z0) * u;
+      b.s = L.s0 + (L.s1 - L.s0) * u;
+      b.lat = 0;
+    } else {
+      const k = 1 - Math.exp(-grip * dt);
+      b.vx += (Math.sin(b.h) * b.spd - b.vx) * k;
+      b.vz += (Math.cos(b.h) * b.spd - b.vz) * k;
+      b.x += b.vx * dt;
+      b.z += b.vz * dt;
+      this.keepIn(b, dt);
     }
 
-    // Ramps: low hops over the dikes, normal ramps, and the big weir jump.
+    // Ramps: low hops over the dikes, normal ramps, the log over the treetops, the big weir jump
+    // (a super jump on nitro), and the shop sign that throws a boat at boost speed over the roofs.
     if (!b.air) {
       for (const r of tr.ramps) {
         if (prevS < r.s && b.s >= r.s && b.lat >= r.lo && b.lat <= r.hi) {
@@ -491,9 +520,21 @@ export class RallySim {
           b.airT = 0;
           b.tricks = 0;
           b.trickT = 0;
-          b.vy = r.size === 0 ? 4 + 0.07 * b.spd : r.size === 2 ? 9 + 0.17 * b.spd : 6 + 0.12 * b.spd;
+          b.jump = r.size;
+          b.superAir = r.size === 2 && b.nitro > 0;
           this.endDrift(b);
-          if (r.size === 2) this.event('air', b, 'เหินข้ามฝาย!', 0.6);
+          if (r.to !== undefined && fast && b.spd > 28) {
+            this.leapOff(b, r.to);
+            this.event('air', b, 'เหินข้ามตึกแถว!', 0.9);
+          } else if (r.to !== undefined || r.size === 0) b.vy = 4 + 0.07 * b.spd;
+          else if (r.size === 3) {
+            b.vy = 18;
+            this.event('air', b, 'ขอนไม้ส่งฟ้า!', 0.8);
+          } else if (r.size === 2) {
+            b.vy = 9 + 0.17 * b.spd;
+            if (b.superAir) this.event('air', b, 'ซูเปอร์เหินฝาย!', 1);
+            else this.event('air', b, 'เหินข้ามฝาย!', 0.6);
+          } else b.vy = 6 + 0.12 * b.spd;
           break;
         }
       }
@@ -515,22 +556,32 @@ export class RallySim {
         }
       }
       if (b.trickT > 0) b.trickT = Math.max(0, b.trickT - dt);
-      b.vy -= (b.nitro > 0 ? 9 : 18) * dt;
+      b.vy -= (b.leap ? b.leap.g : b.nitro > 0 ? 9 : 18) * dt;
       b.y += b.vy * dt;
       if (b.y <= 0) {
         b.y = 0;
         b.vy = 0;
         b.air = false;
+        b.leap = null;
+        // A super jump scores its tricks twice.
+        const x2 = b.superAir ? 2 : 1;
+        b.superAir = false;
         if (b.trickT > 0) {
           b.spd *= 0.55;
           b.spin = 0.4;
           this.toast(b, 'ลงไม่สวย เสียหลัก!');
-        } else if (b.tricks > 0) {
-          b.boost = Math.max(b.boost, 0.6);
-          this.combo(b, 'air', 40 + 30 * b.tricks);
-          if (b.tricks >= 2) this.event('air', b, `ท่าเหิน ×${b.tricks}`, 0.8);
-        } else if (b.airT > 0.6) {
-          this.combo(b, 'air', 25);
+        } else {
+          if (b.tricks > 0) {
+            b.boost = Math.max(b.boost, 0.6);
+            this.combo(b, 'air', (40 + 30 * b.tricks) * x2);
+            if (b.tricks >= 2) this.event('air', b, `ท่าเหิน ×${b.tricks}`, 0.8);
+          } else if (b.airT > 0.6) {
+            this.combo(b, 'air', 25 * x2);
+          }
+          if (b.jump === 3) {
+            b.charges = Math.min(3, b.charges + 1);
+            this.toast(b, 'ลงสวย! ได้ไนโตร 1 ขีด');
+          }
         }
       }
     } else {
@@ -559,7 +610,7 @@ export class RallySim {
     }
 
     // Wrong way or stuck: put the boat back on the course.
-    const th = headingAt(tr, b.s);
+    const th = b.sc >= 0 ? (tr.cuts[b.sc]?.h ?? 0) : headingAt(tr, b.s);
     const off = Math.abs(angleDiff(b.h, th));
     b.wrong = off > 1.9 && b.place === 0 ? b.wrong + dt : 0;
     if (b.place === 0 && b.spin <= 0 && b.stun <= 0) {
@@ -569,6 +620,76 @@ export class RallySim {
       } else b.stuck += dt;
     }
     if (b.wrong > 3 || b.stuck > 3.5) this.respawn(b);
+  }
+
+  /** Banks and shortcuts: where the boat is along the course, and the walls it slides along. */
+  private keepIn(b: Boat, dt: number) {
+    const tr = this.track;
+    const loc = locate(tr, b.x, b.z, b.s);
+    const lim = halfAt(tr, loc.s) - WALL;
+    const inLane = Math.abs(loc.lat) <= lim;
+    // Through the gap in the bank at the mouth of a shortcut.
+    if (b.sc < 0 && !inLane) {
+      b.sc = tr.cuts.findIndex((c) => {
+        if (c.side !== Math.sign(loc.lat) || Math.abs(loc.s - c.s0) > 10) return false;
+        const q = cutLocal(c, b.x, b.z);
+        return q.u >= 0 && Math.abs(q.d) <= c.half - CUT_WALL;
+      });
+    }
+    const c = tr.cuts[b.sc];
+    if (c) {
+      const q = cutLocal(c, b.x, b.z);
+      const w = c.half - CUT_WALL;
+      if (inLane && (q.u < 0 || q.u > c.len || Math.abs(q.d) > w)) b.sc = -1;
+      else {
+        const u = Math.max(0, Math.min(c.len, q.u));
+        const d = Math.max(-w, Math.min(w, q.d));
+        if (u !== q.u || d !== q.d) {
+          const p = cutAt(c, u, d);
+          b.x = p.x;
+          b.z = p.z;
+          if (d !== q.d) this.slide(b, c.h, Math.sign(q.d), dt);
+        }
+        b.s = cutS(c, u);
+        // Off the main lane, so nothing on it (ramps, pads, currents, waves) applies here.
+        b.lat = c.side * (halfAt(tr, b.s) + 5);
+        return;
+      }
+    }
+    b.s = loc.s;
+    b.lat = loc.lat;
+    if (!inLane) {
+      const side = Math.sign(b.lat);
+      const p = at(tr, b.s, side * lim);
+      b.x = p.x;
+      b.z = p.z;
+      b.lat = side * lim;
+      this.slide(b, p.h, side, dt);
+    }
+  }
+
+  /** Against a wall running along heading h on that side: lose the speed into it, a little more on a real knock. */
+  private slide(b: Boat, h: number, side: number, dt: number) {
+    const rx = -Math.cos(h);
+    const rz = Math.sin(h);
+    const vl = b.vx * rx + b.vz * rz;
+    if (vl * side > 0) {
+      b.vx -= rx * vl * 1.4;
+      b.vz -= rz * vl * 1.4;
+      if (Math.abs(vl) > 4) b.spd *= 0.85;
+      else b.spd *= 1 - 0.6 * dt;
+    }
+  }
+
+  /** Off the shop sign at boost speed: a straight flight high over the roofs to `to`. */
+  private leapOff(b: Boat, to: number) {
+    const p = at(this.track, to, 0);
+    const dist = Math.hypot(p.x - b.x, p.z - b.z);
+    const T = dist / Math.max(b.spd, 30);
+    const peak = Math.max(8, dist * 0.15);
+    const h = Math.atan2(p.x - b.x, p.z - b.z);
+    b.leap = { x0: b.x, z0: b.z, x1: p.x, z1: p.z, s0: b.s, s1: to, h, t: 0, T, g: (8 * peak) / (T * T) };
+    b.vy = (4 * peak) / T;
   }
 
   private endDrift(b: Boat) {
@@ -599,6 +720,9 @@ export class RallySim {
     b.stuck = 0;
     b.air = false;
     b.y = 0;
+    b.sc = -1;
+    b.leap = null;
+    b.superAir = false;
     this.toast(b, 'กลับเข้าเส้นทาง');
   }
 
@@ -738,15 +862,21 @@ export class RallySim {
     const out = side * (l + 1.2);
     const big = b.bigRing > 0;
     if (big) b.bigRing--;
-    this.rings.push({
-      team: b.team,
-      fx: b.x,
-      fz: b.z,
-      tx: b.x + dx * f + rx * out,
-      tz: b.z + dz * f + rz * out,
-      t: RING_T,
-      big,
-    });
+    let tx = b.x + dx * f + rx * out;
+    let tz = b.z + dz * f + rz * out;
+    // Close enough to a waiting grandma: the ring goes to her.
+    const near = (big ? BIG_CATCH : CATCH) * (b.mega > 0 ? 1.6 : 1) * MAGNET;
+    let bd = near;
+    for (const g of this.grandmas) {
+      if (g.st !== 'roof' && g.st !== 'float') continue;
+      const dist = Math.hypot(g.x - tx, g.z - tz);
+      if (dist < bd) {
+        bd = dist;
+        tx = g.x;
+        tz = g.z;
+      }
+    }
+    this.rings.push({ team: b.team, fx: b.x, fz: b.z, tx, tz, t: RING_T, big });
     b.ringCd = 0.8;
     b.throws++;
   }
@@ -789,15 +919,16 @@ export class RallySim {
       const b = this.boats[rp.team];
       const g = this.grandmas[rp.g];
       if (!b || !g || g.st !== 'rope') return false;
-      const reel = (this.thr[b.team]?.re ? 12 : 3) + (b.mega > 0 ? 3 : 0);
+      // She always comes in faster than the boat goes; reeling only hurries her.
+      const reel = (this.thr[b.team]?.re ? 14 : 7) + (b.mega > 0 ? 3 : 0);
       const dx = b.x - g.x;
       const dz = b.z - g.z;
       const dist = Math.hypot(dx, dz);
-      if (dist > ROPE_MAX) {
+      if (dist > ROPE_MAX + 12) {
         g.st = 'float';
         g.y = 0;
         g.v++;
-        this.toast(b, 'เชือกขาด! ชะลอแล้วรัวสาวเชือก');
+        this.toast(b, 'เชือกขาด!');
         return false;
       }
       if (dist < 2.2) {
@@ -809,7 +940,7 @@ export class RallySim {
         this.board(b, g);
         return false;
       }
-      const v = Math.min(dist, (b.spd * 0.85 + reel) * dt);
+      const v = Math.min(dist, (b.spd + reel) * dt);
       g.x += (dx / dist) * v;
       g.z += (dz / dist) * v;
       g.y = Math.max(0, g.y - 6 * dt);
@@ -871,13 +1002,27 @@ export class RallySim {
         const a = bs[i]!;
         const c = bs[j]!;
         if (Math.abs(a.y - c.y) > 1.2) continue;
-        const dx = c.x - a.x;
-        const dz = c.z - a.z;
-        const d = Math.hypot(dx, dz);
-        if (d > 2.1 || d < 1e-4) continue;
+        if (Math.hypot(c.x - a.x, c.z - a.z) > 5) continue;
+        // Each hull is two circles, bow and stern, so boats touch side by side and nose to tail
+        // where they look like they do: the closest pair of circles decides.
+        let dx = 0;
+        let dz = 0;
+        let d = Infinity;
+        for (const ka of [-1, 1])
+          for (const kc of [-1, 1]) {
+            const ex = c.x + Math.sin(c.h) * kc * HULL_OFF - (a.x + Math.sin(a.h) * ka * HULL_OFF);
+            const ez = c.z + Math.cos(c.h) * kc * HULL_OFF - (a.z + Math.cos(a.h) * ka * HULL_OFF);
+            const e = Math.hypot(ex, ez);
+            if (e < d) {
+              d = e;
+              dx = ex;
+              dz = ez;
+            }
+          }
+        if (d > HULL_R * 2 || d < 1e-4) continue;
         const nx = dx / d;
         const nz = dz / d;
-        const push = (2.1 - d) / 2;
+        const push = (HULL_R * 2 - d) / 2;
         a.x -= nx * push;
         a.z -= nz * push;
         c.x += nx * push;
@@ -886,17 +1031,35 @@ export class RallySim {
         const vc = c.vx * nx + c.vz * nz;
         const rel = va - vc;
         if (rel <= 0) continue;
-        a.vx -= nx * rel;
-        a.vz -= nz * rel;
-        c.vx += nx * rel;
-        c.vz += nz * rel;
+        // A bump: both bounce off and both lose speed, more the harder it was (not a propeller boat).
+        // A real knock also breaks a drift. Nobody spins and nobody falls off.
+        const kick = rel * 0.85;
+        a.vx -= nx * kick;
+        a.vz -= nz * kick;
+        c.vx += nx * kick;
+        c.vz += nz * kick;
+        if (rel < 3) continue;
+        const loss = Math.min(0.4, 0.05 + rel * 0.03);
+        for (const o of [a, c]) {
+          if (o.prop > 0 || o.bump > 0) continue;
+          o.bump = 0.8;
+          o.spd *= 1 - loss;
+          if (rel > 6) {
+            o.drift = 0;
+            o.charge = 0;
+            this.toast(o, 'ชน! ความเร็วตก');
+          }
+        }
         if (rel > 9) {
-          // The one being hit spins; a propeller boat shrugs it off.
-          const victim = a.spd < c.spd ? a : c;
-          const by = victim === a ? c : a;
-          if (victim.prop > 0 || this.shielded(victim)) continue;
-          this.hit(victim, `โดน${TEAM_NAMES[by.team]}ชน`, by.team);
-          this.event('crash', victim, `${TEAM_NAMES[by.team]}ชน${TEAM_NAMES[victim.team]}`, 1, by.team);
+          const by = a.spd > c.spd ? a : c;
+          const other = by === a ? c : a;
+          this.event(
+            'crash',
+            other,
+            `${TEAM_NAMES[by.team]}ชน${TEAM_NAMES[other.team]}`,
+            Math.min(1, rel / 14),
+            by.team,
+          );
         }
       }
     }
@@ -914,7 +1077,11 @@ export class RallySim {
         if (d < j.r + 0.9) {
           if ((b as BoatNear).nearKey !== key) {
             (b as BoatNear).nearKey = key;
-            if (!this.shielded(b)) this.hit(b, 'ชนซากลอยน้ำ', -1, 0.6);
+            if (!this.shielded(b)) {
+              this.hit(b, j.kind === 4 ? 'ชนเสา' : j.kind === 3 ? 'ชนต้นไม้' : 'ชนซากลอยน้ำ', -1, 0.6);
+              // A post in a shortcut all but stops the boat.
+              if (j.kind === 4) b.spd *= 0.3;
+            }
           }
         } else if (d < j.r + 2.2 && b.s > j.s && b.s - j.s < 2 && (b as BoatNear).nearKey !== key) {
           (b as BoatNear).nearKey = key;
@@ -969,10 +1136,11 @@ export class RallySim {
       }
       for (const b of this.boats) {
         if (b.y > 1.5 || b.place > 0) continue;
-        if (Math.abs(bx.s - b.s) > 4) continue;
+        if (Math.abs(bx.s - b.s) > 12) continue;
         if (Math.hypot(bx.x - b.x, bx.z - b.z) < 2) {
           this.boxT[i] = 3;
-          const back = this.back(b);
+          // A box hidden in a shortcut draws like the last boat does: the good things.
+          const back = bx.good ? 1 : this.back(b);
           let got = false;
           if (!b.dItem) {
             b.dItem = draw(DRIVER_ITEMS, back, this.rand);
@@ -990,7 +1158,7 @@ export class RallySim {
   }
 
   private finishCheck() {
-    const line = this.track.length - 30;
+    const line = this.track.finish;
     for (const b of this.boats) {
       if (b.place === 0 && b.s >= line) {
         this.finishedCount++;
@@ -1067,12 +1235,17 @@ function newBoat(team: number, x: number, z: number, h: number, s: number, lat: 
     airT: 0,
     tricks: 0,
     trickT: 0,
+    jump: 0,
+    superAir: false,
+    leap: null,
+    sc: -1,
     drift: 0,
     charge: 0,
     boost: 0,
     nitro: 0,
     charges: 1,
     spin: 0,
+    bump: 0,
     stun: 0,
     rev: 0,
     fog: 0,
