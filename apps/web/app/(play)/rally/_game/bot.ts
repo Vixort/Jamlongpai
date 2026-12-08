@@ -9,7 +9,8 @@ import { at, type Cut, cutAt, cutLocal, halfAt, headingAt } from './track';
  */
 
 export class DriverBot {
-  private out: DriverInput = { st: 0, dr: false, br: false, n: 0, i: 0, tr: 0 };
+  private out: DriverInput = { st: 0, dr: false, br: false, n: 0, i: 0, tr: 0, pl: 0 };
+  private pullWait = 0;
   private itemWait = 0;
   private wob = 0;
   /** The shortcut coming up, and whether this bot goes for it (decided once each time). */
@@ -36,6 +37,12 @@ export class DriverBot {
       o.dr = sim.t > -0.6 + (1 - this.skill) * 0.3 * this.rand();
       o.st = 0;
       return o;
+    }
+    // Hit the pull bar now and then while the team has a grandma on the rope.
+    this.pullWait -= dt;
+    if (this.pullWait <= 0 && sim.ropes.some((r) => r.team === this.team)) {
+      if (this.rand() < 0.25 + this.skill * 0.5) o.pl++;
+      this.pullWait = 0.5 + this.rand() * 0.7;
     }
     // Where to be across the lane: near a bank with a grandma coming, else the inside of the next bend.
     const half = halfAt(tr, b.s);
@@ -211,7 +218,8 @@ export class DriverBot {
 }
 
 export class ThrowerBot {
-  private out: ThrowerInput = { i: 0, th: [0, 1, 0, 0], re: false };
+  private out: ThrowerInput = { i: 0, th: [0, 1, 0, 0, -1], re: false, pl: 0 };
+  private pullWait = 0;
   private wait = 0;
   private itemWait = 0;
 
@@ -226,6 +234,11 @@ export class ThrowerBot {
     const o = this.out;
     if (!b || sim.t < 0) return o;
     o.re = sim.ropes.some((r) => r.team === b.team) && this.rand() < 0.5 + this.skill * 0.5;
+    this.pullWait -= dt;
+    if (o.re && this.pullWait <= 0) {
+      if (this.rand() < 0.3 + this.skill * 0.5) o.pl++;
+      this.pullWait = 0.5 + this.rand() * 0.7;
+    }
     this.wait -= dt;
     if (b.tItem) {
       this.itemWait -= dt;
@@ -251,7 +264,7 @@ export class ThrowerBot {
       // Aim where she will be relative to the boat when the ring lands... the ring lands where aimed,
       // so just aim at her, with a wobble that shrinks with skill.
       const miss = (1 - this.skill) * 5;
-      o.th = [o.th[0] + 1, side as -1 | 1, f + (this.rand() - 0.5) * miss, l + (this.rand() - 0.5) * miss];
+      o.th = [o.th[0] + 1, side as -1 | 1, f + (this.rand() - 0.5) * miss, l + (this.rand() - 0.5) * miss, -1];
       this.wait = 0.4 + (1 - this.skill) * 1.2 + this.rand() * 0.6;
       break;
     }

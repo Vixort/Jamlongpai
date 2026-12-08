@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Fx } from './fx';
 import { cloud, kitMat, merge, part, skyDome } from './models3d';
 import { PAL, PIXELS, type PixelKind } from './pixels';
 import { F_BOOST, F_CUT, F_NITRO, F_PROP, F_SHIELD, F_STUN, type View } from './protocol';
@@ -16,10 +17,12 @@ import { at, cutAt, cutLocal, halfAt, rng, STEP_M, type Track } from './track';
  */
 
 export type Cam =
-  | { k: 'chase'; team: number; far?: boolean }
+  /** Behind the boat; `far` for the big screen, `high` for the thrower (up over the stern, both banks in view). */
+  | { k: 'chase'; team: number; far?: boolean; high?: boolean }
   | { k: 'side'; team: number; side: -1 | 1 }
   | { k: 'over'; teams: number[] }
-  | { k: 'orbit'; x: number; z: number };
+  /** Circling a boat at height y; `yaw` (its heading) picks where the circle starts after a cut. */
+  | { k: 'orbit'; x: number; z: number; y?: number; yaw?: number };
 
 const C = {
   sea: '#4d8b8f',
@@ -234,6 +237,9 @@ export class World {
   private camRoll = 0;
   private shake = 0;
   private lastY = 0;
+  private fx: Fx;
+  /** How fast the scenery's own clock runs (water, flags, bobbing): under 1 in a slow-motion replay. */
+  slow = 1;
 
   constructor(
     readonly canvas: HTMLCanvasElement,
@@ -287,6 +293,30 @@ export class World {
     }
     this.clouds.frustumCulled = false;
     this.sky.add(this.clouds);
+    // A made-up town on the horizon in front of the mountains: two rings of rendered skyline
+    // (scripts/rally-skyline.py), hazed by the fog like everything else that far.
+    const tl = new THREE.TextureLoader();
+    for (const [name, dist, aspect, order] of [
+      ['far', 0.74, 392 / 2048, -3],
+      ['near', 0.6, 208 / 2048, -2],
+    ] as const) {
+      const R = (far - 25) * dist;
+      const reps = 5;
+      const h = ((2 * Math.PI * R) / reps) * aspect;
+      const tex = tl.load(`/games/rally/skyline-${name}.png`);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.repeat.x = reps;
+      tex.anisotropy = 4;
+      const ring = new THREE.Mesh(
+        new THREE.CylinderGeometry(R, R, h, 64, 1, true),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, side: THREE.BackSide }),
+      );
+      ring.position.y = h / 2 - 1.5;
+      // Before every other see-through thing, which doesn't write depth either.
+      ring.renderOrder = order;
+      this.sky.add(ring);
+    }
     this.scene.add(this.sky);
 
     this.buildWater();
@@ -323,6 +353,7 @@ export class World {
     this.scene.add(this.glow);
 
     for (let i = 0; i < teams; i++) this.boats.push(this.makeBoat());
+    this.fx = new Fx(this.scene, teams, phone);
     this.ringGeo = [new THREE.BufferGeometry(), new THREE.BufferGeometry()];
     for (let i = 0; i < 16; i++) {
       const ring = new THREE.Mesh(this.ringGeo[0], this.kit);
@@ -999,11 +1030,12 @@ export class World {
         this.camH += angleDiff(mh, this.camH) * (1 - Math.exp(-dt * 4.5));
         const cx = Math.sin(this.camH);
         const cz = Math.cos(this.camH);
-        const back = cam.far ? 11 : 6.6;
-        const up = cam.far ? 5.2 : 2.7;
-        const swing = -b.drift * 0.9;
+        const back = cam.high ? 8 : cam.far ? 11 : 6.6;
+        const up = cam.high ? 7.5 : cam.far ? 5.2 : 2.7;
+        const swing = cam.high ? 0 : -b.drift * 0.9;
+        const ahead = cam.high ? 14 : 9;
         pos.set(b.x - cx * back - cz * swing, b.y * 0.7 + up, b.z - cz * back + cx * swing);
-        look.set(b.x + cx * 9, b.y * 0.85 + 1.3, b.z + cz * 9);
+        look.set(b.x + cx * ahead, b.y * 0.85 + (cam.high ? 0.4 : 1.3), b.z + cz * ahead);
         // In a narrow shortcut: close behind, under its low roof, on its centre line clear of the posts.
         const c = b.f & F_CUT ? this.track.cuts.find((c) => Math.abs(cutLocal(c, b.x, b.z).d) < c.half + 2) : null;
         if (c) {
@@ -1014,7 +1046,7 @@ export class World {
           look.set(l.x, 1.3, l.z);
           this.camH = c.h;
         }
-        fov = (this.phone ? 76 : 62) + Math.max(0, Math.min(7, (b.spd - 14) * 0.6));
+        fov = (this.phone ? 76 : 62) + (cam.high ? 4 : Math.max(0, Math.min(7, (b.spd - 14) * 0.6)));
         if (b.f & F_BOOST) fov += 5;
         if (b.f & F_NITRO) fov += 9;
         this.camRoll += (b.drift * 0.05 - this.camRoll) * Math.min(1, dt * 4);
@@ -1048,10 +1080,12 @@ export class World {
       look.set(cx + Math.sin(h) * 6, 0, cz + Math.cos(h) * 6);
       k = 1 - Math.exp(-dt * 2.5);
     } else {
-      this.orbitA += dt * 0.5;
-      pos.set(cam.x + Math.sin(this.orbitA) * 14, 7, cam.z + Math.cos(this.orbitA) * 14);
-      look.set(cam.x, 1, cam.z);
-      k = 1 - Math.exp(-dt * 4);
+      if (!this.camInit && cam.yaw !== undefined) this.orbitA = cam.yaw + 2.3;
+      this.orbitA += dt * 0.35;
+      const y = cam.y ?? 0;
+      pos.set(cam.x + Math.sin(this.orbitA) * 11, 4.5 + y * 0.8, cam.z + Math.cos(this.orbitA) * 11);
+      look.set(cam.x, 1.2 + y, cam.z);
+      k = 1 - Math.exp(-dt * 5);
     }
     if (!this.camInit) {
       this.camPos.copy(pos);
@@ -1081,10 +1115,11 @@ export class World {
   }
 
   render(cam: Cam, dt: number) {
-    this.time += dt;
+    this.time += dt * this.slow;
     this.uTime.value = this.time;
     this.place(dt);
     this.aim(cam, dt);
+    if (this.view) this.fx.update(this.view, this.camera, this.renderer.domElement.height);
     this.sky.position.set(this.camera.position.x, 0, this.camera.position.z);
     if (this.clouds) this.clouds.rotation.y = this.time * 0.004;
     for (const [tex, v] of this.flows) tex.offset.y = (this.time * v) % 1;

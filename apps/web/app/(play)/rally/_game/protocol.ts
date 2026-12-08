@@ -1,7 +1,7 @@
 import type { Look } from '../../flood/_game/look';
 import { type ItemId, itemAt, itemIndex } from './items';
 import { isMapId, type MapId } from './maps';
-import type { Award, DriverInput, RallySim, Result, ThrowerInput } from './sim';
+import { type Award, type DriverInput, PULL_SYNC, type RallySim, type Result, type ThrowerInput } from './sim';
 import { at } from './track';
 
 /**
@@ -67,10 +67,10 @@ const num = (v: unknown, lo: number, hi: number) =>
   typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0;
 const cnt = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? Math.floor(v) % 1_000_000 : 0);
 
-/** Driver controls on the wire: [st×100, drift, brake, nitro#, item#, trick#]. */
-export type DriverWire = [number, 0 | 1, 0 | 1, number, number, number];
-/** Thrower controls on the wire: [item#, throw#, side, ahead, out, reel]. */
-export type ThrowerWire = [number, number, -1 | 1, number, number, 0 | 1];
+/** Driver controls on the wire: [st×100, drift, brake, nitro#, item#, trick#, pull#]. */
+export type DriverWire = [number, 0 | 1, 0 | 1, number, number, number, number];
+/** Thrower controls on the wire: [item#, throw#, side, ahead, out, reel, grandma, pull#]. */
+export type ThrowerWire = [number, number, -1 | 1, number, number, 0 | 1, number, number];
 
 export const driverWire = (d: DriverInput): DriverWire => [
   Math.round(d.st * 100),
@@ -79,6 +79,7 @@ export const driverWire = (d: DriverInput): DriverWire => [
   d.n,
   d.i,
   d.tr,
+  d.pl,
 ];
 export const throwerWire = (t: ThrowerInput): ThrowerWire => [
   t.i,
@@ -87,17 +88,28 @@ export const throwerWire = (t: ThrowerInput): ThrowerWire => [
   Math.round(t.th[2] * 10) / 10,
   Math.round(t.th[3] * 10) / 10,
   t.re ? 1 : 0,
+  t.th[4],
+  t.pl,
 ];
 export function cleanDriver(v: unknown): DriverInput | null {
-  if (!Array.isArray(v) || v.length !== 6) return null;
-  return { st: num(v[0], -100, 100) / 100, dr: v[1] === 1, br: v[2] === 1, n: cnt(v[3]), i: cnt(v[4]), tr: cnt(v[5]) };
+  if (!Array.isArray(v) || v.length !== 7) return null;
+  return {
+    st: num(v[0], -100, 100) / 100,
+    dr: v[1] === 1,
+    br: v[2] === 1,
+    n: cnt(v[3]),
+    i: cnt(v[4]),
+    tr: cnt(v[5]),
+    pl: cnt(v[6]),
+  };
 }
 export function cleanThrower(v: unknown): ThrowerInput | null {
-  if (!Array.isArray(v) || v.length !== 6) return null;
+  if (!Array.isArray(v) || v.length !== 8) return null;
   return {
     i: cnt(v[0]),
-    th: [cnt(v[1]), v[2] === -1 ? -1 : 1, num(v[3], -8, 30), num(v[4], 3, 18)],
+    th: [cnt(v[1]), v[2] === -1 ? -1 : 1, num(v[3], -8, 30), num(v[4], 3, 18), Math.round(num(v[6], -1, 999))],
     re: v[5] === 1,
+    pl: cnt(v[7]),
   };
 }
 
@@ -166,6 +178,9 @@ export interface Hud {
   lv: number;
   wrong: number;
   rope: number;
+  /** 1 while the driver's / the thrower's last good pull still counts for pulling together. */
+  pd: number;
+  pt: number;
   spd: number;
   s: number;
   len: number;
@@ -258,6 +273,8 @@ export function hudOf(sim: RallySim, team: number): Hud | null {
     lv,
     wrong: b.wrong > 0.8 ? 1 : 0,
     rope: g ? r1(Math.hypot(g.x - b.x, g.z - b.z)) : 0,
+    pd: b.pullD > sim.t - PULL_SYNC ? 1 : 0,
+    pt: b.pullT > sim.t - PULL_SYNC ? 1 : 0,
     spd: Math.round(b.spd * 3.6),
     s: Math.round(b.s),
     len: Math.round(sim.track.finish),
@@ -364,6 +381,8 @@ export function cleanHud(v: unknown): Hud | null {
     lv: n('lv'),
     wrong: n('wrong'),
     rope: n('rope'),
+    pd: n('pd'),
+    pt: n('pt'),
     spd: n('spd'),
     s: n('s'),
     len: n('len'),

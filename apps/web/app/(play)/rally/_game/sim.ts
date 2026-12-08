@@ -54,18 +54,28 @@ export interface DriverInput {
   n: number;
   i: number;
   tr: number;
+  /** Good taps on the pull bar while a grandma is on the rope. */
+  pl: number;
 }
 export interface ThrowerInput {
   i: number;
-  /** Throw: sequence, side (−1 left, 1 right), metres ahead (−8..30), metres out from the hull (3..18). */
-  th: [number, -1 | 1, number, number];
+  /**
+   * Throw: sequence, side (−1 left, 1 right), metres ahead (−8..30), metres out from the hull (3..18),
+   * and the grandma tapped (−1 none): the ring goes to her if she is still in reach when it arrives here.
+   */
+  th: [number, -1 | 1, number, number, number];
   /** Rubbing the reel. */
   re: boolean;
+  pl: number;
 }
-export const NO_DRIVER: DriverInput = { st: 0, dr: false, br: false, n: 0, i: 0, tr: 0 };
-export const NO_THROWER: ThrowerInput = { i: 0, th: [0, 1, 0, 0], re: false };
+export const NO_DRIVER: DriverInput = { st: 0, dr: false, br: false, n: 0, i: 0, tr: 0, pl: 0 };
+export const NO_THROWER: ThrowerInput = { i: 0, th: [0, 1, 0, 0, -1], re: false, pl: 0 };
+/** Both on a team pull within this many seconds of each other: she comes straight aboard. */
+export const PULL_SYNC = 0.6;
+/** How far from the boat a tapped grandma can be and still get the ring. */
+export const REACH = 28;
 
-export type ComboKind = 'drift' | 'sdrift' | 'start' | 'air' | 'slip' | 'near' | 'tandem';
+export type ComboKind = 'drift' | 'sdrift' | 'start' | 'air' | 'slip' | 'near' | 'tandem' | 'pull';
 export const COMBO_NAMES: Record<ComboKind, string> = {
   drift: 'ดริฟต์',
   sdrift: 'ดริฟต์สลับ',
@@ -74,6 +84,7 @@ export const COMBO_NAMES: Record<ComboKind, string> = {
   slip: 'ดูดลมแซง',
   near: 'เฉียดฉิว',
   tandem: 'ช่วยไปซิ่งไป',
+  pull: 'ดึงพร้อมกัน',
 };
 
 export type GState = 'roof' | 'rope' | 'deck' | 'float' | 'drone';
@@ -169,7 +180,10 @@ export interface Boat {
   saves: number;
   /** Seconds since the drift button went down during the countdown, for the perfect start. */
   startHeld: number;
-  seen: { n: number; i: number; tr: number; ti: number; th: number };
+  seen: { n: number; i: number; tr: number; ti: number; th: number; pl: number; tpl: number };
+  /** Race time of the last good pull by the driver and by the thrower. */
+  pullD: number;
+  pullT: number;
 }
 
 export interface Ring {
@@ -271,7 +285,7 @@ export class RallySim {
     }));
     this.boxT = this.track.boxes.map(() => 0);
     this.drv = Array.from({ length: teams }, () => ({ ...NO_DRIVER }));
-    this.thr = Array.from({ length: teams }, () => ({ ...NO_THROWER, th: [0, 1, 0, 0] }));
+    this.thr = Array.from({ length: teams }, () => ({ ...NO_THROWER, th: [0, 1, 0, 0, -1] }));
     this.boats = [];
     for (let i = 0; i < teams; i++) {
       // A staggered grid behind the line, two abreast.
@@ -388,6 +402,7 @@ export class RallySim {
         b.seen.n = d.n;
         b.seen.i = d.i;
         b.seen.tr = d.tr;
+        b.seen.pl = d.pl;
         continue;
       }
       this.driverItems(b, d);
@@ -434,6 +449,10 @@ export class RallySim {
     const out = b.spin > 0 || b.stun > 0 || b.place > 0;
     if (out) st = 0;
 
+    if (d.pl !== b.seen.pl) {
+      b.seen.pl = d.pl;
+      this.pull(b, true);
+    }
     // Nitro: a press spends one full charge.
     if (d.n !== b.seen.n) {
       b.seen.n = d.n;
@@ -779,7 +798,11 @@ export class RallySim {
     // Throws
     if (d.th[0] !== b.seen.th) {
       b.seen.th = d.th[0];
-      if (b.ringCd <= 0 && b.place === 0) this.throwRing(b, d.th[1], d.th[2], d.th[3]);
+      if (b.ringCd <= 0 && b.place === 0) this.throwRing(b, d.th[1], d.th[2], d.th[3], d.th[4]);
+    }
+    if (d.pl !== b.seen.tpl) {
+      b.seen.tpl = d.pl;
+      this.pull(b, false);
     }
     if (d.i === b.seen.ti) return;
     b.seen.ti = d.i;
@@ -852,7 +875,33 @@ export class RallySim {
     this.event('item', b, ITEMS[it].name, 0.3);
   }
 
-  throwRing(b: Boat, side: -1 | 1, f: number, l: number) {
+  /** A good tap on the pull bar: a strong heave, or, with the partner's within PULL_SYNC s, she is aboard. */
+  private pull(b: Boat, driver: boolean) {
+    if (driver) b.pullD = this.t;
+    else b.pullT = this.t;
+    const rp = this.ropes.find((r) => r.team === b.team);
+    const g = rp ? this.grandmas[rp.g] : undefined;
+    if (!rp || !g || g.st !== 'rope') return;
+    if (Math.abs(b.pullD - b.pullT) < PULL_SYNC && b.deck.length < b.cap) {
+      b.pullD = -9;
+      b.pullT = -9;
+      this.ropes = this.ropes.filter((r) => r !== rp);
+      this.board(b, g);
+      this.combo(b, 'pull', 50);
+      this.toast(b, 'ดึงพร้อมกัน! ขึ้นเรือเลย');
+      return;
+    }
+    const dx = b.x - g.x;
+    const dz = b.z - g.z;
+    const dist = Math.hypot(dx, dz);
+    const v = Math.min(dist - 2.3, 3);
+    if (v > 0) {
+      g.x += (dx / dist) * v;
+      g.z += (dz / dist) * v;
+    }
+  }
+
+  throwRing(b: Boat, side: -1 | 1, f: number, l: number, target = -1) {
     f = Math.max(-8, Math.min(30, f));
     l = Math.max(3, Math.min(18, l));
     const dx = Math.sin(b.h);
@@ -864,6 +913,12 @@ export class RallySim {
     if (big) b.bigRing--;
     let tx = b.x + dx * f + rx * out;
     let tz = b.z + dz * f + rz * out;
+    // The phone saw her a moment ago; if she is still waiting and in reach, aim at where she is now.
+    const want = this.grandmas[target];
+    if (want && (want.st === 'roof' || want.st === 'float') && Math.hypot(want.x - b.x, want.z - b.z) < REACH) {
+      tx = want.x;
+      tz = want.z;
+    }
     // Close enough to a waiting grandma: the ring goes to her.
     const near = (big ? BIG_CATCH : CATCH) * (b.mega > 0 ? 1.6 : 1) * MAGNET;
     let bd = near;
@@ -1278,7 +1333,9 @@ function newBoat(team: number, x: number, z: number, h: number, s: number, lat: 
     drops: 0,
     saves: 0,
     startHeld: 0,
-    seen: { n: 0, i: 0, tr: 0, ti: 0, th: 0 },
+    seen: { n: 0, i: 0, tr: 0, ti: 0, th: 0, pl: 0, tpl: 0 },
+    pullD: -9,
+    pullT: -9,
   };
 }
 

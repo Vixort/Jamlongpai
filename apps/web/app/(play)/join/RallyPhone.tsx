@@ -8,6 +8,7 @@ import { cleanLook, cleanName, type Look, randomLook } from '../flood/_game/look
 import { ITEMS } from '../rally/_game/items';
 import { MAPS } from '../rally/_game/maps';
 import { PixelIcon } from '../rally/_game/PixelIcon';
+import { Playback } from '../rally/_game/playback';
 import {
   cleanHud,
   cleanSt,
@@ -28,21 +29,15 @@ import {
   type View,
   type Welcome,
 } from '../rally/_game/protocol';
-import {
-  BIG_CATCH,
-  CATCH,
-  type DriverInput,
-  MAGNET,
-  TEAM_COLORS,
-  TEAM_NAMES,
-  type ThrowerInput,
-} from '../rally/_game/sim';
+import { type DriverInput, REACH, TEAM_COLORS, TEAM_NAMES, type ThrowerInput } from '../rally/_game/sim';
 import { buildTrack } from '../rally/_game/track';
-import { type Cam, lerpView, World } from '../rally/_game/world3d';
+import { type Cam, World } from '../rally/_game/world3d';
 import { LookStep, store } from './Phone';
 
 type Step = 'look' | 'wait' | 'play' | 'over';
 const BG = '#10202e';
+/** Half the width of the pull bar's green zone (0..0.5). */
+const PULL_ZONE = 0.14;
 
 /** Full screen and turned sideways, where the browser allows it (Android Chrome; iPhones ignore it). */
 async function landscape() {
@@ -338,11 +333,6 @@ function Wait({
 
 // ——— the race on the phone ———
 
-interface Snap {
-  at: number;
-  v: View;
-}
-
 function RallyPlay({
   st,
   mine,
@@ -361,8 +351,6 @@ function RallyPlay({
   const [loaded, setLoaded] = useState(false);
   const [hud, setHud] = useState<Hud | null>(null);
   const [direct, setDirect] = useState(false);
-  const [side, setSide] = useState<-1 | 1>(1);
-  const sideRef = useRef<-1 | 1>(1);
   const worldRef = useRef<World | null>(null);
   const lastView = useRef<View | null>(null);
   const sendRef = useRef<(msg: { d?: unknown; t?: unknown }, urgent: boolean) => void>(() => {});
@@ -370,10 +358,6 @@ function RallyPlay({
   const { team, role } = st;
   const onRdRef = useRef(onRd);
   onRdRef.current = onRd;
-
-  useEffect(() => {
-    sideRef.current = side;
-  }, [side]);
 
   // Tell the big screen we are here until it says it heard.
   useEffect(() => {
@@ -386,19 +370,11 @@ function RallyPlay({
   useEffect(() => {
     const cv = canvas.current;
     if (!cv) return;
-    const snaps: Snap[] = [];
-    let gap = 200;
+    const play = new Playback();
     const take = (raw: unknown, h: unknown) => {
       const v = unpackView(raw);
       if (!v) return;
-      const now = performance.now();
-      const prev = snaps[snaps.length - 1];
-      if (prev) {
-        if (v.t <= prev.v.t) return;
-        gap = gap * 0.8 + (now - prev.at) * 0.2;
-      }
-      snaps.push({ at: now, v });
-      if (snaps.length > 12) snaps.shift();
+      play.push(v, performance.now());
       const hh = cleanHud(h);
       if (hh) setHud((old) => (old && JSON.stringify(old) === JSON.stringify(hh) ? old : hh));
     };
@@ -477,26 +453,15 @@ function RallyPlay({
       raf = requestAnimationFrame(frame);
       const dt = Math.min(0.1, (now - last) / 1000);
       last = now;
-      if (!snaps.length) return;
+      const v = play.view(now);
+      if (!v) return;
       if (first) {
         first = false;
         setLoaded(true);
       }
-      const delay = Math.max(70, Math.min(600, gap * 1.6));
-      const at = now - delay;
-      let v = snaps[snaps.length - 1]!.v;
-      for (let i = snaps.length - 1; i > 0; i--) {
-        const a = snaps[i - 1]!;
-        const b = snaps[i]!;
-        if (a.at <= at && at <= b.at) {
-          v = lerpView(a.v, b.v, (at - a.at) / Math.max(1, b.at - a.at));
-          break;
-        }
-        if (i === 1 && at < a.at) v = a.v;
-      }
       lastView.current = v;
       world.setView(v);
-      const cam: Cam = role === 'driver' ? { k: 'chase', team } : { k: 'side', team, side: sideRef.current };
+      const cam: Cam = role === 'driver' ? { k: 'chase', team } : { k: 'chase', team, high: true };
       world.render(cam, dt);
     };
     raf = requestAnimationFrame(frame);
@@ -523,16 +488,7 @@ function RallyPlay({
           {role === 'driver' ? (
             <DriverPad hud={hud} send={sendRef} lastView={lastView} team={team} />
           ) : (
-            <ThrowerPad
-              hud={hud}
-              send={sendRef}
-              world={worldRef}
-              lastView={lastView}
-              team={team}
-              side={side}
-              setSide={setSide}
-              track={track}
-            />
+            <ThrowerPad hud={hud} send={sendRef} world={worldRef} lastView={lastView} team={team} track={track} />
           )}
           {hud.toast && (
             <p className="pointer-events-none absolute top-[38%] left-1/2 -translate-x-1/2 whitespace-nowrap rounded-xl bg-[rgba(11,15,20,0.78)] px-4 py-1.5 font-display text-xl font-bold text-[#f6d14a]">
@@ -695,7 +651,7 @@ function DriverPad({
   lastView: React.RefObject<View | null>;
   team: number;
 }) {
-  const inp = useRef<DriverInput>({ st: 0, dr: false, br: false, n: 0, i: 0, tr: 0 });
+  const inp = useRef<DriverInput>({ st: 0, dr: false, br: false, n: 0, i: 0, tr: 0, pl: 0 });
   const steer = useRef<{ id: number; x: number } | null>(null);
   const knob = useRef<HTMLSpanElement>(null);
   const [air, setAir] = useState(false);
@@ -754,7 +710,16 @@ function DriverPad({
           />
         </div>
       </div>
-      <div className="absolute right-3 bottom-3 flex items-end gap-3">
+      <PullBar
+        hud={hud}
+        who="driver"
+        onPull={() => {
+          inp.current.pl++;
+          push(true);
+        }}
+      />
+      {/* Clear of the corner badge the host puts bottom right. */}
+      <div className="absolute right-4 bottom-16 flex items-end gap-3">
         <div className="flex flex-col items-center gap-2">
           <ItemButton
             id={hud.d}
@@ -844,14 +809,87 @@ function DriverPad({
 
 // ——— thrower ———
 
+/**
+ * The pull bar, on both phones while a grandma is on the rope: a needle swings across, tap while it
+ * is in the green. A hit heaves her in; both of the team hitting within a moment pulls her straight aboard.
+ */
+function PullBar({ hud, who, onPull }: { hud: Hud; who: Role; onPull: () => void }) {
+  const needle = useRef<HTMLSpanElement>(null);
+  const pos = useRef(0);
+  const [said, setSaid] = useState<'hit' | 'miss' | null>(null);
+  const on = hud.rope > 0;
+  useEffect(() => {
+    if (!on) return;
+    let raf = 0;
+    const t0 = performance.now();
+    const tick = (now: number) => {
+      raf = requestAnimationFrame(tick);
+      pos.current = (1 - Math.cos(((now - t0) / 1100) * Math.PI * 2)) / 2;
+      if (needle.current) needle.current.style.left = `${pos.current * 100}%`;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [on]);
+  useEffect(() => {
+    if (!said) return;
+    const t = setTimeout(() => setSaid(null), 450);
+    return () => clearTimeout(t);
+  }, [said]);
+  if (!on) return null;
+  const partner = who === 'driver' ? hud.pt : hud.pd;
+  return (
+    <div className="absolute top-[20%] left-1/2 flex -translate-x-1/2 flex-col items-center gap-1">
+      <span
+        className={`rounded-lg px-3 py-0.5 font-display text-lg font-bold ${partner ? 'bg-[#3fa34d]' : 'bg-[rgba(11,15,20,0.78)]'}`}
+      >
+        {partner ? 'เพื่อนดึงแล้ว! แตะเลย' : `ดึงพร้อมเพื่อน! อีก ${hud.rope} ม.`}
+      </span>
+      <button
+        type="button"
+        aria-label="ดึงเชือก แตะตอนเข็มอยู่ในช่องเขียว"
+        onPointerDown={(e) => {
+          e.preventDefault();
+          if (said) return;
+          const hit = Math.abs(pos.current - 0.5) < PULL_ZONE;
+          setSaid(hit ? 'hit' : 'miss');
+          if (hit) onPull();
+        }}
+        className="relative h-16 w-[300px] cursor-pointer overflow-hidden rounded-2xl border-[3px] border-[#1d1b18] bg-[#182c3d]"
+      >
+        <span
+          className="absolute inset-y-0 bg-[#3fa34d]"
+          style={{ left: `${(0.5 - PULL_ZONE) * 100}%`, width: `${PULL_ZONE * 200}%` }}
+        />
+        <span
+          ref={needle}
+          className="absolute inset-y-1 w-2 -translate-x-1/2 rounded-full bg-[#f6d14a] shadow-[0_0_0_2px_#1d1b18]"
+        />
+        <span className="pointer-events-none absolute inset-0 flex items-center justify-center font-display text-2xl font-bold [text-shadow:0_2px_0_#1d1b18]">
+          {said === 'hit' ? 'ดึง!' : said === 'miss' ? 'พลาด' : 'แตะ!'}
+        </span>
+      </button>
+    </div>
+  );
+}
+
+/** A grandma the thrower can tap: where she is on screen, and whether the ring reaches her. */
+interface Mark {
+  id: number;
+  x: number;
+  y: number;
+  ok: boolean;
+  /** Where she is on the water. */
+  gx: number;
+  gz: number;
+}
+const MARKS = 8;
+
 function ThrowerPad({
   hud,
   send,
   world,
   lastView,
   team,
-  side,
-  setSide,
   track,
 }: {
   hud: Hud;
@@ -859,207 +897,123 @@ function ThrowerPad({
   world: React.RefObject<World | null>;
   lastView: React.RefObject<View | null>;
   team: number;
-  side: -1 | 1;
-  setSide: (s: -1 | 1) => void;
   track: ReturnType<typeof buildTrack>;
 }) {
-  const inp = useRef<ThrowerInput>({ i: 0, th: [0, 1, 0, 0], re: false });
-  const drag = useRef<{ id: number; x: number; y: number } | null>(null);
-  const marker = useRef<HTMLDivElement>(null);
-  const reelOff = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const [aiming, setAiming] = useState<{ ok: boolean; dist: number } | null>(null);
-  const [ahead, setAhead] = useState<{ d: number; side: number }[]>([]);
+  const inp = useRef<ThrowerInput>({ i: 0, th: [0, 1, 0, 0, -1], re: false, pl: 0 });
   const push = useCallback((urgent = false) => send.current({ t: throwerWire(inp.current) }, urgent), [send]);
-  // The view turns by itself to the side of the next grandma, unless the player just turned it.
-  const sideNow = useRef(side);
-  sideNow.current = side;
-  const turnedAt = useRef(0);
-  const roping = useRef(false);
-  roping.current = hud.rope > 0;
+  const marks = useRef<Mark[]>([]);
+  const rings = useRef<(HTMLSpanElement | null)[]>([]);
+  const [tip, setTip] = useState('');
+  const roped = useRef(false);
+  roped.current = hud.rope > 0;
 
   useEffect(() => {
-    const t = setInterval(() => {
-      push();
-      // Grandmas still waiting in the next 120 m, for the strip at the top.
-      const v = lastView.current;
-      const b = v?.boats[team];
-      if (!v || !b) return;
-      const gone = new Set(v.gone);
-      const dx = Math.sin(b.yaw);
-      const dz = Math.cos(b.yaw);
-      const list: { d: number; side: number }[] = [];
-      for (const [i, g] of track.grandmas.entries()) {
-        if (gone.has(i)) continue;
-        const f = (g.x - b.x) * dx + (g.z - b.z) * dz;
-        if (f < -5 || f > 120) continue;
-        const r = -(g.x - b.x) * Math.cos(b.yaw) + (g.z - b.z) * Math.sin(b.yaw);
-        list.push({ d: Math.round(f), side: r >= 0 ? 1 : -1 });
-      }
-      list.sort((a, b) => a.d - b.d);
-      setAhead(list.slice(0, 6));
-      const next = list.find((a) => a.d > -2 && a.d < 60);
-      if (next && next.side !== sideNow.current && !roping.current && Date.now() - turnedAt.current > 4000)
-        setSide(next.side as -1 | 1);
-    }, 150);
+    const t = setInterval(() => push(), 150);
     return () => clearInterval(t);
-  }, [push, lastView, team, track, setSide]);
+  }, [push]);
+  useEffect(() => {
+    if (!tip) return;
+    const t = setTimeout(() => setTip(''), 1200);
+    return () => clearTimeout(t);
+  }, [tip]);
 
-  /** Slingshot: pull back from where the finger went down; the ring goes the other way, further. */
-  const target = (e: { clientX: number; clientY: number }) => {
-    const d = drag.current;
-    const w = world.current;
-    if (!d || !w) return null;
-    const ax = window.innerWidth / 2;
-    const ay = window.innerHeight * 0.78;
-    const sx = ax + (d.x - e.clientX) * 2.6;
-    const sy = ay + (d.y - e.clientY) * 2.6;
-    const p = w.pick((sx / window.innerWidth) * 2 - 1, -(sy / window.innerHeight) * 2 + 1, 2.6);
-    return { sx, sy, p };
-  };
-  const toBoat = (p: { x: number; z: number }) => {
-    const b = lastView.current?.boats[team];
-    if (!b) return null;
-    const ox = p.x - b.x;
-    const oz = p.z - b.z;
-    const f = ox * Math.sin(b.yaw) + oz * Math.cos(b.yaw);
-    const r = -ox * Math.cos(b.yaw) + oz * Math.sin(b.yaw);
-    return { f, side: (r >= 0 ? 1 : -1) as -1 | 1, l: Math.abs(r) - 1.2 };
-  };
-  /** The waiting grandma nearest a point on the water, within `r` metres. */
-  const grandmaNear = (p: { x: number; z: number }, r: number) => {
-    const v = lastView.current;
-    const gone = new Set(v?.gone ?? []);
-    let best: { x: number; z: number } | null = null;
-    let bd = r;
-    const consider = (x: number, z: number) => {
-      const dist = Math.hypot(x - p.x, z - p.z);
-      if (dist < bd) {
-        bd = dist;
-        best = { x, z };
+  // Every frame: the waiting grandmas near the boat, as big rings on the screen to tap.
+  useEffect(() => {
+    let raf = 0;
+    const tick = () => {
+      raf = requestAnimationFrame(tick);
+      const v = lastView.current;
+      const w = world.current;
+      const b = v?.boats[team];
+      const list: Mark[] = [];
+      if (v && w && b) {
+        const gone = new Set(v.gone);
+        const add = (id: number, x: number, y: number, z: number) => {
+          const d = Math.hypot(x - b.x, z - b.z);
+          if (d > 70) return;
+          const p = w.project(x, y + 1.1, z);
+          if (!p || p.x < -40 || p.y < -40 || p.x > window.innerWidth + 40 || p.y > window.innerHeight + 40) return;
+          list.push({ id, x: p.x, y: p.y, ok: d < REACH - 4 && !roped.current, gx: x, gz: z });
+        };
+        for (const [i, g] of track.grandmas.entries()) if (!gone.has(i)) add(i, g.x, g.y, g.z);
+        for (const l of v.loose) if (l[1] === 3) add(l[0], l[2], l[3], l[4]);
+      }
+      marks.current = list;
+      for (let k = 0; k < MARKS; k++) {
+        const el = rings.current[k];
+        const m = list[k];
+        if (!el) continue;
+        el.style.display = m ? 'flex' : 'none';
+        if (!m) continue;
+        el.style.transform = `translate(${m.x}px, ${m.y}px) translate(-50%, -50%)`;
+        el.style.borderColor = m.ok ? '#3fa34d' : 'rgba(255,255,255,0.7)';
+        el.style.background = m.ok ? 'rgba(63,163,77,0.35)' : 'rgba(11,15,20,0.25)';
       }
     };
-    for (const [i, g] of track.grandmas.entries()) if (!gone.has(i)) consider(g.x, g.z);
-    for (const l of v?.loose ?? []) if (l[1] === 3) consider(l[2], l[4]);
-    return best as { x: number; z: number } | null;
-  };
-  const throwAt = (p: { x: number; z: number }) => {
-    const tb = toBoat(p);
-    if (!tb) return;
-    inp.current.th = [inp.current.th[0] + 1, tb.side, tb.f, Math.max(3, Math.min(18, tb.l))];
-    push(true);
-  };
-  const onAim = (e: RPointerEvent<HTMLDivElement>) => {
-    if (e.type === 'pointerdown') {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      drag.current = { id: e.pointerId, x: e.clientX, y: e.clientY };
-    }
-    const d = drag.current;
-    if (!d || d.id !== e.pointerId) return;
-    const t = target(e);
-    if (e.type === 'pointerup') {
-      drag.current = null;
-      setAiming(null);
-      if (marker.current) marker.current.style.display = 'none';
-      const moved = Math.hypot(e.clientX - d.x, e.clientY - d.y) > 20;
-      if (!moved) {
-        // A tap on (or near) a grandma throws straight to her.
-        const w = world.current;
-        const p = w?.pick((e.clientX / window.innerWidth) * 2 - 1, -(e.clientY / window.innerHeight) * 2 + 1, 2.6);
-        const g = p ? grandmaNear(p, 9) : null;
-        if (g) throwAt(g);
-        return;
-      }
-      const tb = t?.p ? toBoat(t.p) : null;
-      if (tb && tb.l > 1) {
-        inp.current.th = [inp.current.th[0] + 1, tb.side, tb.f, Math.max(3, Math.min(18, tb.l))];
-        push(true);
-      }
-      return;
-    }
-    if (e.type === 'pointercancel') {
-      drag.current = null;
-      setAiming(null);
-      if (marker.current) marker.current.style.display = 'none';
-      return;
-    }
-    if (!t || !marker.current) return;
-    marker.current.style.display = 'block';
-    marker.current.style.transform = `translate(${t.sx}px, ${t.sy}px) translate(-50%, -50%)`;
-    // Is a grandma close enough to where it would land for the ring to go to her?
-    const radius = (hud.big > 0 ? BIG_CATCH : CATCH) * (hud.mega > 0 ? 1.6 : 1) * MAGNET;
-    const tb = t.p ? toBoat(t.p) : null;
-    setAiming({ ok: !!t.p && !!grandmaNear(t.p, radius), dist: Math.round(tb ? Math.hypot(tb.f, tb.l) : 0) });
-  };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [lastView, world, team, track]);
 
-  const reel = () => {
-    inp.current.re = true;
+  /** A tap anywhere near a grandma throws to her; the big screen aims at where she really is. */
+  const onTap = (e: RPointerEvent<HTMLDivElement>) => {
+    const hitPx = Math.max(56, Math.min(window.innerWidth, window.innerHeight) * 0.16);
+    let best: Mark | null = null;
+    let bd = hitPx;
+    for (const m of marks.current) {
+      const d = Math.hypot(m.x - e.clientX, m.y - e.clientY);
+      if (d < bd) {
+        bd = d;
+        best = m;
+      }
+    }
+    const b = lastView.current?.boats[team];
+    if (!best || !b) {
+      setTip('แตะที่คุณยาย');
+      return;
+    }
+    if (!best.ok) {
+      setTip(roped.current ? 'ดึงคนบนเชือกขึ้นก่อน' : 'ไกลไป รอให้เรือเข้าใกล้อีกนิด');
+      return;
+    }
+    // Where she is from the boat, in case she has gone by the time the throw arrives.
+    const ox = best.gx - b.x;
+    const oz = best.gz - b.z;
+    const f = ox * Math.sin(b.yaw) + oz * Math.cos(b.yaw);
+    const r = -ox * Math.cos(b.yaw) + oz * Math.sin(b.yaw);
+    inp.current.th = [inp.current.th[0] + 1, r >= 0 ? 1 : -1, f, Math.max(3, Math.min(18, Math.abs(r) - 1.2)), best.id];
     push(true);
-    if (reelOff.current) clearTimeout(reelOff.current);
-    reelOff.current = setTimeout(() => {
-      inp.current.re = false;
-      push(true);
-    }, 280);
   };
-  const other = ahead.find((a) => a.side !== side);
-  const radiusPx = hud.big > 0 ? 90 : 60;
 
   return (
     <>
-      <div
-        className="absolute inset-0"
-        onPointerDown={onAim}
-        onPointerMove={onAim}
-        onPointerUp={onAim}
-        onPointerCancel={onAim}
-        aria-label="แตะที่คุณยาย หรือลากนิ้วถอยหลังแล้วปล่อย เพื่อโยนห่วง"
-        role="application"
-      />
-      <div
-        ref={marker}
-        aria-hidden
-        className="pointer-events-none absolute top-0 left-0 hidden rounded-[50%] border-4"
-        style={{
-          width: radiusPx * 2,
-          height: radiusPx * 0.8,
-          borderColor: aiming?.ok ? '#3fa34d' : '#ffffff',
-          background: aiming?.ok ? 'rgba(63,163,77,0.3)' : 'rgba(255,255,255,0.15)',
+      <div aria-hidden className="absolute inset-0" onPointerDown={onTap} />
+      {Array.from({ length: MARKS }, (_, k) => (
+        <span
+          // biome-ignore lint/suspicious/noArrayIndexKey: a fixed pool of rings, reused every frame
+          key={k}
+          ref={(el) => {
+            rings.current[k] = el;
+          }}
+          aria-hidden
+          className="pointer-events-none absolute top-0 left-0 hidden size-[84px] items-center justify-center rounded-full border-4 text-2xl"
+        >
+          🛟
+        </span>
+      ))}
+      {(tip || hud.rope === 0) && (
+        <p className="pointer-events-none absolute bottom-[34%] left-1/2 -translate-x-1/2 rounded-full bg-[rgba(11,15,20,0.75)] px-4 py-1.5 font-semibold">
+          {tip || 'แตะที่คุณยายในวงเขียวเพื่อโยนห่วง'}
+        </p>
+      )}
+      <PullBar
+        hud={hud}
+        who="thrower"
+        onPull={() => {
+          inp.current.pl++;
+          push(true);
         }}
       />
-      {aiming && (
-        <p
-          className="pointer-events-none absolute top-[30%] left-1/2 -translate-x-1/2 rounded-lg px-3 py-1 font-semibold"
-          style={{ background: aiming.ok ? '#3fa34d' : 'rgba(11,15,20,0.78)' }}
-        >
-          {aiming.ok ? 'ตรงเป้า' : 'ยังไม่โดนใคร'} · {aiming.dist} ม.
-        </p>
-      )}
-      {!aiming && hud.rope === 0 && (
-        <p className="pointer-events-none absolute bottom-[42%] left-1/2 -translate-x-1/2 rounded-full bg-[rgba(11,15,20,0.7)] px-4 py-1.5 text-sm">
-          แตะที่คุณยายเพื่อโยนห่วง หรือลากถอยหลังแล้วปล่อย
-        </p>
-      )}
-      <div className="absolute top-14 left-2 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => {
-            turnedAt.current = Date.now();
-            setSide(side === 1 ? -1 : 1);
-          }}
-          className={`flex h-11 cursor-pointer items-center gap-1 rounded-xl px-3 font-semibold ${other ? 'bg-[#e89b2d] text-[#1d1b18]' : 'bg-[rgba(11,15,20,0.78)]'}`}
-        >
-          ⟲ มองกราบ{side === 1 ? 'ซ้าย' : 'ขวา'}
-        </button>
-        <span className="rounded-xl bg-[rgba(11,15,20,0.78)] px-3 py-1.5 text-sm">
-          ยายข้างหน้า:{' '}
-          {ahead.length
-            ? ahead
-                .slice(0, 3)
-                .map((a) => `${a.side === 1 ? 'ขวา' : 'ซ้าย'} ${a.d} ม.`)
-                .join(' · ')
-            : 'ยังไม่เห็น'}
-        </span>
-      </div>
-      <div className="absolute right-3 bottom-3 flex items-end gap-3">
+      <div className="absolute right-4 bottom-16 flex items-end gap-3">
         <ItemButton
           id={hud.ti}
           extra={hud.big > 0 ? `ห่วงยักษ์ ×${hud.big}` : undefined}
@@ -1068,18 +1022,6 @@ function ThrowerPad({
             push(true);
           }}
         />
-        <button
-          type="button"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            reel();
-          }}
-          disabled={hud.rope === 0}
-          className="h-20 w-32 cursor-pointer rounded-2xl border-[3px] border-[#1d1b18] bg-[#e89b2d] font-display text-2xl font-bold text-[#1d1b18] shadow-[0_4px_0_#9a6232] disabled:opacity-40"
-        >
-          สาวเชือก!
-          {hud.rope > 0 && <span className="block text-sm">อีก {hud.rope} ม.</span>}
-        </button>
       </div>
       <div className="pointer-events-none absolute bottom-3 left-3 flex items-center gap-1 rounded-xl bg-[rgba(11,15,20,0.78)] px-3 py-2">
         <span className="mr-1 text-sm text-[#c9d4dc]">

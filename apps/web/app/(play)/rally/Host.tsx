@@ -36,6 +36,7 @@ import {
   type View,
   viewOf,
 } from './_game/protocol';
+import { REPLAY_AFTER, REPLAY_BEFORE, REPLAY_FILTER, replaySpeed, viewAt } from './_game/replay';
 import {
   type Award,
   type DriverInput,
@@ -702,7 +703,7 @@ function Lobby({
                                 : 'มือถือ'
                               : s.kind === 'bot'
                                 ? 'บอต'
-                                : 'ลูกศร Z X C เว้นวรรค'}
+                                : 'ลูกศร Z X C Q เว้นวรรค'}
                           </span>
                           <button
                             type="button"
@@ -784,13 +785,15 @@ interface Feed {
 }
 
 interface Replay {
-  frames: View[];
-  i: number;
+  /** Race time of the moment the replay is about, where the replay is now, and where it stops. */
+  at: number;
+  rt: number;
+  end: number;
   team: number;
   text: string;
 }
 
-const KEYS: Record<string, 'l' | 'r' | 'b' | 'd' | 'n' | 'i' | 't'> = {
+const KEYS: Record<string, 'l' | 'r' | 'b' | 'd' | 'n' | 'i' | 't' | 'p'> = {
   arrowleft: 'l',
   arrowright: 'r',
   arrowdown: 'b',
@@ -798,11 +801,13 @@ const KEYS: Record<string, 'l' | 'r' | 'b' | 'd' | 'n' | 'i' | 't'> = {
   x: 'n',
   c: 'i',
   ' ': 't',
+  q: 'p',
 };
 
 function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: RallySim) => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const labels = useRef<(HTMLSpanElement | null)[]>([]);
+  const flashEl = useRef<HTMLDivElement>(null);
   const [director, setDirector] = useState<Director>('auto');
   const directorRef = useRef<Director>('auto');
   const [hud, setHud] = useState({
@@ -863,6 +868,7 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
         if (k === 'n') keyIn.n++;
         if (k === 'i') keyIn.i++;
         if (k === 't') keyIn.tr++;
+        if (k === 'p') keyIn.pl++;
       }
       if (e.type === 'keydown') held.add(k);
       else held.delete(k);
@@ -898,7 +904,12 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
     const history: View[] = [];
     let rp: Replay | null = null;
     let lastReplay = -99;
-    let pendingReplay: { at: number; team: number; text: string } | null = null;
+    let pendingReplay: { at: number; e: number; team: number; text: string } | null = null;
+    // In and out of a replay: a white flash and the picture drained to black and white.
+    const flash = (on: boolean) => {
+      flashEl.current?.animate([{ opacity: 0.85 }, { opacity: 0 }], { duration: 450, easing: 'ease-out' });
+      cv.style.filter = on ? REPLAY_FILTER : '';
+    };
     // The director: who the camera is on, until when.
     let shot: { cam: Cam; until: number } | null = null;
     let followI = 0;
@@ -927,8 +938,9 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
         acc -= STEP;
       }
       const view = viewOf(sim);
-      history.push(view);
-      if (history.length > 240) history.shift();
+      if (!history.length || view.t > history[history.length - 1]!.t) history.push(view);
+      // Four seconds back, and nothing dropped while a replay is still reading it.
+      if (!rp) while (history.length && history[0]!.t < sim.t - 4) history.shift();
 
       for (const ev of sim.events) {
         if (ev.k === 'item') continue;
@@ -951,33 +963,42 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
           !pendingReplay &&
           !rp
         )
-          pendingReplay = { at: sim.t + 0.8, team: ev.team, text: ev.text };
+          // A jump is worth seeing up in the air, half a second after take-off.
+          pendingReplay = { at: sim.t + 0.8, e: sim.t + (ev.k === 'air' ? 0.5 : 0), team: ev.team, text: ev.text };
       }
       sim.events.length = 0;
 
-      // Slow-motion replay of the last couple of seconds, while the race goes on for the phones.
+      // Slow-motion replay of the moment, while the race goes on for the phones.
       if (pendingReplay && sim.t >= pendingReplay.at) {
-        rp = { frames: history.slice(-160), i: 0, team: pendingReplay.team, text: pendingReplay.text };
+        const e = pendingReplay.e;
+        rp = {
+          at: e,
+          rt: Math.max(history[0]?.t ?? e, e - REPLAY_BEFORE),
+          end: e + REPLAY_AFTER,
+          team: pendingReplay.team,
+          text: pendingReplay.text,
+        };
         lastReplay = sim.t;
         pendingReplay = null;
         setReplay({ text: rp.text, team: rp.team });
         world.cut();
+        flash(true);
       }
       let cam: Cam;
-      if (rp) {
-        rp.i += 0.35;
-        const f = rp.frames[Math.min(rp.frames.length - 1, Math.floor(rp.i))];
-        const b = f?.boats[rp.team];
-        if (!f || rp.i >= rp.frames.length - 1) {
-          rp = null;
-          setReplay(null);
-          world.cut();
-          world.setView(view);
-          cam = { k: 'over', teams: [...Array(sim.teams).keys()] };
-        } else {
-          world.setView(f);
-          cam = { k: 'orbit', x: b?.x ?? 0, z: b?.z ?? 0 };
-        }
+      const sp = rp ? replaySpeed(rp.rt, rp.at) : 1;
+      if (rp) rp.rt += dt * sp;
+      const f = rp && rp.rt < rp.end ? viewAt(history, rp.rt) : undefined;
+      if (rp && !f) {
+        rp = null;
+        setReplay(null);
+        flash(false);
+        world.cut();
+      }
+      world.slow = rp ? sp : 1;
+      if (rp && f) {
+        world.setView(f);
+        const b = f.boats[rp.team];
+        cam = { k: 'orbit', x: b?.x ?? 0, z: b?.z ?? 0, y: b?.y ?? 0, yaw: b?.yaw ?? 0 };
       } else {
         world.setView(view);
         const order = sim.order();
@@ -1007,7 +1028,7 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
       world.render(cam, dt);
 
       // Team name tags over the boats.
-      const shown = rp ? rp.frames[Math.min(rp.frames.length - 1, Math.floor(rp.i))] : view;
+      const shown = f ?? view;
       shown?.boats.forEach((b, i) => {
         const el = labels.current[i];
         if (!el) return;
@@ -1021,8 +1042,9 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
       });
 
       // To the phones: the race over the direct link 20 times a second, slower over Broadcast.
-      if (now - netAt > 1000 / RTC_HZ) {
-        netAt = now;
+      // On a steady beat (not whenever a frame happens to be late enough), so phones see even steps.
+      if (now - netAt >= 1000 / RTC_HZ - 4) {
+        netAt = now - netAt > 200 ? now : netAt + 1000 / RTC_HZ;
         const packed = JSON.stringify(packView(view));
         const slow = phones.filter((s) => !s.link?.open).length;
         const slowEvery = 1000 / Math.max(1, Math.min(5, BROADCAST_BUDGET / Math.max(1, slow)));
@@ -1072,6 +1094,7 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
       window.removeEventListener('resize', fit);
       window.removeEventListener('keydown', onKey);
       window.removeEventListener('keyup', onKey);
+      cv.style.filter = '';
       world.dispose();
     };
   }, [sim, seats, onEnd]);
@@ -1079,8 +1102,11 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
   const tn = teamNames.current;
   return (
     <main className="fixed inset-0 overflow-hidden bg-[#10202e] font-body text-white">
-      <canvas ref={canvas} className="absolute inset-0 block h-full w-full" />
-      <div aria-hidden className="pointer-events-none absolute inset-0">
+      <canvas ref={canvas} className="absolute inset-0 block h-full w-full transition-[filter] duration-300" />
+      <div
+        aria-hidden
+        className={`pointer-events-none absolute inset-0 transition-opacity ${replay ? 'opacity-0' : ''}`}
+      >
         {Array.from({ length: sim.teams }, (_, i) => (
           <span
             key={TEAM_NAMES[i]}
@@ -1097,7 +1123,9 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
       </div>
 
       {/* Course strip: where every boat is along the one route. */}
-      <div className="absolute top-4 left-1/2 w-[min(900px,70vw)] -translate-x-1/2 rounded-2xl bg-[rgba(11,15,20,0.78)] px-5 py-3">
+      <div
+        className={`absolute top-4 left-1/2 w-[min(900px,70vw)] -translate-x-1/2 rounded-2xl bg-[rgba(11,15,20,0.78)] px-5 py-3 transition-opacity ${replay ? 'opacity-0' : ''}`}
+      >
         <div className="flex items-center justify-between text-sm text-[#c9d4dc]">
           <span>เริ่ม</span>
           <span className="font-display text-2xl text-white">
@@ -1117,7 +1145,9 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
       </div>
 
       {/* Standings */}
-      <ol className="absolute top-4 left-4 flex w-64 flex-col gap-1.5">
+      <ol
+        className={`absolute top-4 left-4 flex w-64 flex-col gap-1.5 transition-opacity ${replay ? 'opacity-0' : ''}`}
+      >
         {hud.order.map((t, i) => (
           <li
             key={t}
@@ -1175,13 +1205,43 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
         ))}
       </ul>
 
-      {replay && (
-        <div className="pointer-events-none absolute inset-0 border-[10px] border-[#f6d14a]">
-          <span className="absolute top-24 left-1/2 -translate-x-1/2 rounded-xl bg-[#f6d14a] px-5 py-2 font-display text-3xl font-bold text-[#1d1b18]">
-            รีเพลย์ · สโลว์โมชัน — {replay.text}
-          </span>
-        </div>
-      )}
+      {/* Replay: black bars, a dark edge and fine scan lines over the black-and-white picture. */}
+      <div
+        aria-hidden
+        className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${replay ? '' : 'opacity-0'}`}
+      >
+        <div
+          className="absolute inset-0"
+          style={{ background: 'radial-gradient(ellipse at center, transparent 50%, rgba(0,0,0,0.6) 100%)' }}
+        />
+        <div
+          className="absolute inset-0 opacity-25"
+          style={{ background: 'repeating-linear-gradient(0deg, rgba(0,0,0,0.35) 0 1px, transparent 1px 4px)' }}
+        />
+      </div>
+      <div
+        className={`pointer-events-none absolute inset-x-0 top-0 flex h-[11vh] items-center gap-3 bg-black px-10 transition-transform duration-300 ease-out ${replay ? '' : '-translate-y-full'}`}
+      >
+        <span className="size-4 animate-pulse rounded-full bg-[#ff3b30]" />
+        <b className="font-display text-4xl tracking-[0.2em]">รีเพลย์</b>
+        <span className="ml-auto font-display text-2xl text-[#c9d4dc]">สโลว์โมชัน</span>
+      </div>
+      <div
+        className={`pointer-events-none absolute inset-x-0 bottom-0 flex h-[11vh] items-center justify-center gap-4 bg-black transition-transform duration-300 ease-out ${replay ? '' : 'translate-y-full'}`}
+      >
+        {replay && (
+          <>
+            <span
+              className="rounded-lg border-2 border-white px-3 py-1 font-display text-2xl font-bold"
+              style={{ background: TEAM_COLORS[replay.team] }}
+            >
+              {TEAM_NAMES[replay.team]}
+            </span>
+            <b className="font-display text-4xl">{replay.text}</b>
+          </>
+        )}
+      </div>
+      <div ref={flashEl} aria-hidden className="pointer-events-none absolute inset-0 bg-white opacity-0" />
 
       {hud.count > 0 && !waiting?.length && (
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
