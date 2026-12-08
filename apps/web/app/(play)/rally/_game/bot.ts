@@ -39,7 +39,15 @@ export class DriverBot {
       lat = Math.max(-1, Math.min(1, -bend * 2)) * (half - 4);
       const box = tr.boxes.find((x) => x.s > b.s + 10 && x.s < b.s + 60);
       if (box && this.skill > 0.4) lat = box.lat;
+      // Good drivers line up with boost pads and ride the fast currents.
+      if (this.skill > 0.35) {
+        const pad = tr.pads.find((x) => x.s > b.s + 4 && x.s < b.s + 45);
+        if (pad) lat = pad.lat;
+        const cur = tr.currents.find((c) => b.s + 30 > c.s0 && b.s < c.s1 - 10);
+        if (cur && !pad) lat = cur.lat;
+      }
     }
+    lat = Math.max(-(half - 2.5), Math.min(half - 2.5, lat));
     this.wob += (this.rand() - 0.5) * dt * 6;
     this.wob *= 0.98;
     lat += this.wob * (1 - this.skill) * 4;

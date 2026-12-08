@@ -1,0 +1,26 @@
+- [Current work](current-work.md) — อ่านก่อนเริ่มงานต่อ: 2026-12-08 push ทุกอย่างถึง c15bd72 (QR, แสตมป์, กันยิงรัว, เร่งความเร็ว, evac + รอบแก้ 9 ข้อ) deploy แล้ว
+- [Sandbox first, realistic later](sandbox-first-realistic-later.md) — JamLongPai MVP = browser sandbox; realistic sim parked until after presentation
+- [คุยเป็นภาษาไทย](thai-language.md) — ทุกข้อความ แผน และ recap ต้องเป็นภาษาไทย
+- [City realism status](city-realism-status.md) — phases 1–5 done (848a432); Google tiles removed; parked options: Esri imagery, ask GISTDA, procedural fixes
+- [No paid map services](no-paid-map-services.md) — user rejected Google for cost; propose free/open sources first
+- [Workflow rules](workflow-rules.md) — commit only when asked, GISTDA key secret, keep apps/web/public, ask before downloads
+- [Browser verify tips](browser-verify-tips.md) — hidden pane stalls frames, ซูมเข้า for explore, TEMP-DEBUG camera hook
+- [Feature backlog](feature-backlog.md) — docs/backlog.md tracks features; the one list of features and missing pages
+- [Design preferences](design-preferences.md) — full-width 1920, image-heavy with real credited Commons photos; no card without a picture
+- [Design in Claude Design first](design-in-claude-design-first.md) — new/reworked pages: Design canvas first, site tokens, no AI slop; map pages without sidebar
+- [Token use](token-use.md) — ผู้ใช้กังวลเรื่องโทเคน: ถ่ายภาพหน้าจอน้อย อ่านไฟล์เท่าที่จำเป็น
+- [Account + simulator nav redesign](account-simulator-nav-redesign.md) — ทำเสร็จ 2026-12-03 ไม่มี sidebar แล้ว
+- [Site motion](site-motion.md) — animation ทั้งเว็บด้วย GSAP เสร็จ 2026-12-04 commit แล้ว (23e7cb9); ใช้ _components/motion ต่อ
+- [คลังเกมหน้าเรียนรู้](learn-game-library.md) — /learn คลังเกม 5 เกม, /stamps 17 ดวง; 2026-12-06 แสตมป์ผูกบัญชี (user_stamps) ไม่ล็อกอินไม่ได้แสตมป์ commit 8b1cce5 push แล้ว
+- [เกมใหญ่ 2D 5 เกม](big-2d-games.md) — เขียนเสร็จ 2026-12-04 ที่ /learn/arcade commit แล้ว (23e7cb9); ปรับความยากด้วยบอต
+- [รายงานของฉันและแจ้งจุดเสี่ยงแบบจดหมาย](reports-as-letters.md) — เขียนโค้ดเสร็จทั้งสองหน้า 2026-12-04 commit แล้ว (23e7cb9)
+- [เกมแนะนำในหน้า menu](menu-games.md) — เกมประจำวัน ข่าวลือวันละเรื่อง ฉากซ้อม เสร็จ 2026-12-04 commit แล้ว (23e7cb9)
+- [หน้า about ใหม่](about-page-redesign.md) — เขียนโค้ดเสร็จ 2026-12-05 commit แล้ว (23e7cb9); ขาดชื่อทีมและช่องทางติดต่อ
+- [หน้าสภาพอากาศวันนี้](weather-page.md) — /weather เสร็จ 2026-12-05 commit แล้ว (f448c3a); TMD สมัคร key ไม่ได้ ใช้ RSS สาธารณะแทน
+- [Host บน Netlify + Supabase](hosting-netlify-supabase.md) — push main = deploy เอง; ออนไลน์ที่ jamlongpai-web.netlify.app 2026-12-06; Tokyo pooler prepare:false, file-store.ts, ยังไม่ทดสอบอัปโหลดรูปบนเว็บจริง, ต้องเปลี่ยนคีย์ที่หลุดในแชต
+- [เกมหลายผู้เล่น "น้ำมา!"](multiplayer-quiz-plan.md) — เล่นได้จริงแล้วที่ /flood และ /join ทุกอย่าง push แล้วถึง b2605c8 (เก็บผล game_rounds, การ์ด /learn, หน้ากำลังเข้าเกม); POTG 4 ฉาก (ถุงสุ่ม) และฉากหลังห้องรอ push แล้วถึง 65ccbe6; QR afb3978 และแสตมป์ 8b1cce5 push แล้ว 2026-12-08; Realtime ต้องใส่ join_ref ตอน join; ของกลางทุกเกมอยู่ _party/
+- [แผนกันยิง request รัว](rate-limit-plan.md) — ระยะ 1–2 เสร็จ 697fa62 push แล้ว 2026-12-08 (Postgres rate_hit, /weather ISR); ระยะ 0, 3, 4 ยังไม่ทำ
+- [ความเร็วเว็บ](site-speed.md) — dbaa59b push แล้ว 2026-12-08 ยังไม่ได้วัดเทียบละเอียด; ตัวเลขก่อนแก้ไว้เทียบ, ฟังก์ชันอยู่สหรัฐ DB โตเกียว
+- [โปสเตอร์หน้าบูธ](booth-poster.md) — ข้อความโปสเตอร์ 2026-12-08 อยู่ที่ docs/booth-poster.md ยังไม่ commit; ขาดชื่อทีม/ติดต่อ
+- [เกมทีมศูนย์อพยพป่วน](evac-center-team-game.md) — /evac 2c7334b deploy แล้ว; รอบแก้ 9 ข้อ (ภาพ Python, ลูกศร, เตะผู้เล่น) commit c15bd72 push/deploy แล้ว 2026-12-08
+- [เกมทีม "ซิ่งกู้ภัย!"](rescue-rally-game.md) — /rally commit f145aa0; ด่านใหม่ยังไม่ commit; แผนที่ใน Claude Design มีโค้งกลับตัว หักศอก ทางลัด A–E รออนุมัติก่อนลงโค้ด

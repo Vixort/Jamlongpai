@@ -14,6 +14,23 @@ export interface Ramp {
   /** Lateral span, right positive. */
   lo: number;
   hi: number;
+  /** 0 low hop, 1 normal, 2 big jump. */
+  size: 0 | 1 | 2;
+}
+export interface Pad {
+  s: number;
+  lat: number;
+  lo: number;
+  hi: number;
+  x: number;
+  z: number;
+  h: number;
+}
+export interface Current {
+  s0: number;
+  s1: number;
+  lat: number;
+  w: number;
 }
 export interface Box {
   s: number;
@@ -50,6 +67,8 @@ export interface Track {
   HALF: Float32Array;
   ZONE: Uint8Array;
   ramps: Ramp[];
+  pads: Pad[];
+  currents: Current[];
   boxes: Box[];
   /** Roofs with a grandma waiting on top. */
   grandmas: Spot[];
@@ -81,7 +100,7 @@ export function buildTrack(id: MapId, seed: number): Track {
   let z = 0;
   let h = 0;
   let i = 0;
-  for (const [len, turn, zone] of map.segs) {
+  for (const [len, turn, zone, wide] of map.segs) {
     const steps = Math.round(len / STEP_M);
     const dh = (-turn * Math.PI) / 180 / steps;
     for (let k = 0; k < steps && i < n; k++, i++) {
@@ -89,7 +108,7 @@ export function buildTrack(id: MapId, seed: number): Track {
       Z[i] = z;
       H[i] = h;
       ZONE[i] = zone;
-      HALF[i] = map.zones[zone]?.half ?? 12;
+      HALF[i] = wide ?? map.zones[zone]?.half ?? 12;
       h += dh;
       x += Math.sin(h) * STEP_M;
       z += Math.cos(h) * STEP_M;
@@ -129,21 +148,23 @@ export function buildTrack(id: MapId, seed: number): Track {
     HALF,
     ZONE,
     ramps: [],
+    pads: [],
+    currents: map.currents.map(([s0, s1, lat, w]) => ({ s0, s1, lat, w })),
     boxes: [],
     grandmas: [],
     debris: [],
   };
   const r = rng(seed);
 
-  for (const [s, side] of map.ramps) {
+  for (const [s, side, size = 1] of map.ramps) {
     const w = halfAt(t, s);
-    t.ramps.push(
-      side === 0
-        ? { s, lo: -w * 0.35, hi: w * 0.35 }
-        : side > 0
-          ? { s, lo: 1, hi: w - 1.5 }
-          : { s, lo: -w + 1.5, hi: -1 },
-    );
+    const [lo, hi] =
+      side === 2 ? [-w, w] : side === 0 ? [-w * 0.35, w * 0.35] : side > 0 ? [1, w - 1.5] : [-w + 1.5, -1];
+    t.ramps.push({ s, lo, hi, size });
+  }
+  for (const [s, lat] of map.pads) {
+    const p = at(t, s, lat);
+    t.pads.push({ s, lat, lo: lat - 2, hi: lat + 2, x: p.x, z: p.z, h: p.h });
   }
   for (const s of map.boxes) {
     const w = halfAt(t, s) - 2.5;
@@ -167,9 +188,15 @@ export function buildTrack(id: MapId, seed: number): Track {
       t.grandmas.push({ s: s + 3.5, side, lat, x: p2.x, z: p2.z, y: roof });
     }
   }
-  // Floating junk, kept clear of ramps, box rows and the start.
-  for (let s = 160; s < t.length - 80; s += 48 + r() * 40) {
-    if (t.ramps.some((q) => Math.abs(q.s - s) < 30) || map.boxes.some((b) => Math.abs(b - s) < 25)) continue;
+  // Floating junk, kept clear of ramps, pads, box rows, the narrow alley and the start.
+  for (let s = 160; s < t.length - 80; s += 44 + r() * 36) {
+    if (
+      t.ramps.some((q) => Math.abs(q.s - s) < 30) ||
+      t.pads.some((q) => Math.abs(q.s - s) < 18) ||
+      map.boxes.some((b) => Math.abs(b - s) < 25) ||
+      halfAt(t, s) < 9
+    )
+      continue;
     const w = halfAt(t, s) - 3;
     const lat = (r() * 2 - 1) * w;
     const p = at(t, s, lat);
@@ -229,4 +256,10 @@ export function locate(t: Track, x: number, z: number, hint: number) {
   const along = dx * Math.sin(h) + dz * Math.cos(h);
   const lat = -dx * Math.cos(h) + dz * Math.sin(h);
   return { s: Math.max(0, Math.min(t.length, best * STEP_M + along)), lat, h };
+}
+
+/** Whether (s, lat) is inside a fast current. */
+export function inCurrent(t: Track, s: number, lat: number) {
+  for (const c of t.currents) if (s >= c.s0 && s <= c.s1 && Math.abs(lat - c.lat) <= c.w) return true;
+  return false;
 }

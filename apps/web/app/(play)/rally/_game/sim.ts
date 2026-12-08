@@ -1,6 +1,6 @@
 import { DRIVER_ITEMS, type DriverItem, draw, ITEMS, THROWER_ITEMS, type ThrowerItem } from './items';
 import type { MapId } from './maps';
-import { at, buildTrack, halfAt, headingAt, locate, rng, type Track } from './track';
+import { at, buildTrack, halfAt, headingAt, inCurrent, locate, rng, type Track } from './track';
 
 /**
  * ซิ่งกู้ภัย! on the big screen. Teams of two race one boat down a single flooded route: the driver
@@ -417,8 +417,11 @@ export class RallySim {
     const fast = b.nitro > 0 || b.boost > 0 || b.prop > 0;
     let target = b.place > 0 ? 0 : fast ? BOOST : MAXSPD;
     if (d.br && !fast) target = BRAKE_SPD;
+    // A fast current carries the boat along.
+    const carried = !b.air && target > 0 && inCurrent(tr, b.s, b.lat);
+    if (carried) target += 7;
     if (b.stun > 0) target = 0;
-    const rate = b.spd < target ? (fast ? ACC * 2.5 : ACC) : d.br ? 22 : 6;
+    const rate = b.spd < target ? (fast || carried ? ACC * 2.5 : ACC) : d.br ? 22 : 6;
     b.spd += Math.sign(target - b.spd) * Math.min(Math.abs(target - b.spd), rate * dt);
 
     // Drifting: needs the button, a turn and some speed. Switching sides mid-drift keeps the charge.
@@ -480,7 +483,7 @@ export class RallySim {
       }
     }
 
-    // Ramps
+    // Ramps: low hops over the dikes, normal ramps, and the big weir jump.
     if (!b.air) {
       for (const r of tr.ramps) {
         if (prevS < r.s && b.s >= r.s && b.lat >= r.lo && b.lat <= r.hi) {
@@ -488,9 +491,17 @@ export class RallySim {
           b.airT = 0;
           b.tricks = 0;
           b.trickT = 0;
-          b.vy = 6 + 0.12 * b.spd;
+          b.vy = r.size === 0 ? 4 + 0.07 * b.spd : r.size === 2 ? 9 + 0.17 * b.spd : 6 + 0.12 * b.spd;
           this.endDrift(b);
+          if (r.size === 2) this.event('air', b, 'เหินข้ามฝาย!', 0.6);
           break;
+        }
+      }
+      // Boost pads
+      for (const p of tr.pads) {
+        if (prevS < p.s && b.s >= p.s && b.lat >= p.lo && b.lat <= p.hi) {
+          b.boost = Math.max(b.boost, 1.1);
+          b.spd = Math.max(b.spd, MAXSPD);
         }
       }
     }
