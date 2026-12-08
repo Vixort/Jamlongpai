@@ -26,6 +26,13 @@ export const PARTY_GAMES: Record<GameId, PartyGame> = {
     host: '/evac',
     cover: photos.floodShelter,
   },
+  rally: {
+    id: 'rally',
+    name: 'ซิ่งกู้ภัย!',
+    blurb: 'ทีมละ 2 คน คนหนึ่งซิ่งเรือกู้ภัย อีกคนโยนห่วงช่วยคุณยายบนหลังคา แข่งกันไปให้ถึงศูนย์อพยพ',
+    host: '/rally',
+    cover: photos.floodStreet,
+  },
 };
 
 const list = Object.values(PARTY_GAMES);

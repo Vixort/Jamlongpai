@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import { useState } from 'react';
 import { EvacRush } from '../../_components/games/EvacRush';
 import { GrandmaToss } from '../../_components/games/GrandmaToss';
+import { RescueRally } from '../../_components/games/RescueRally';
 import { PartyIcon } from '../../_components/JoinRoom';
 import { ARCADE, arcadeHref, GAMES, gameHref, TOPIC_NAME, type Topic } from '../../_lib/games';
 import type { Photo } from '../../_lib/photos';
@@ -13,9 +14,15 @@ import { GameCard } from './GameCard';
 
 const PARTY: { id: keyof typeof PARTY_GAMES; art: ReactNode; tag: string; chips: string[] }[] = [
   {
+    id: 'rally',
+    art: <RescueRally className="block h-auto w-full" />,
+    tag: 'ใหม่ · 3D · ทีมละ 2 คน',
+    chips: ['ได้ถึง 8 ทีม 16 คน', 'รอบละ 2–3 นาที', 'มือถือถือแนวนอน เห็นภาพ 3D ของตัวเอง'],
+  },
+  {
     id: 'evac',
     art: <EvacRush className="block h-auto w-full" />,
-    tag: 'ใหม่ · เล่นเป็นทีม',
+    tag: 'เล่นเป็นทีม',
     chips: ['สองทีม ทีมละไม่เกิน 4 คน', 'รอบละ 2:30 นาที', 'จอใหญ่ + มือถือเป็นจอย'],
   },
   {

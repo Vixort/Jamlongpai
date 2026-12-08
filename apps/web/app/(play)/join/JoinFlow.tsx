@@ -12,6 +12,7 @@ import { cleanHere, type GameId, type Here, isCode, roomName, spaced } from '../
 import { Splash } from '../_party/Splash';
 import { EvacPhone } from './EvacPhone';
 import { Phone } from './Phone';
+import { RallyPhone } from './RallyPhone';
 
 type Step = 'code' | 'found' | 'play';
 type Problem = '' | 'missing' | 'busy' | 'offline' | 'noNet';
@@ -20,6 +21,7 @@ type Problem = '' | 'missing' | 'busy' | 'offline' | 'noNet';
 const PHONES: Record<GameId, (p: { code: string; onLeave: (why: string) => void }) => ReactNode> = {
   flood: (p) => <Phone {...p} />,
   evac: (p) => <EvacPhone {...p} />,
+  rally: (p) => <RallyPhone {...p} />,
 };
 
 const ASK_EVERY = 1500;

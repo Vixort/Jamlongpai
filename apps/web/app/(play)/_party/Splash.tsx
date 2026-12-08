@@ -3,6 +3,7 @@
 import { type ReactNode, useEffect, useState } from 'react';
 import { EvacRush } from '../../_components/games/EvacRush';
 import { GrandmaToss } from '../../_components/games/GrandmaToss';
+import { RescueRally } from '../../_components/games/RescueRally';
 import { PARTY_GAMES } from './games';
 import type { GameId } from './room';
 
@@ -12,6 +13,7 @@ export const SPLASH_MS = 5000;
 const ART: Record<GameId, ReactNode> = {
   flood: <GrandmaToss className="block h-auto w-full" />,
   evac: <EvacRush className="block h-auto w-full" />,
+  rally: <RescueRally className="block h-auto w-full" />,
 };
 
 /**
