@@ -17,6 +17,7 @@ import {
 import { SupplyIcon } from '../evac/_game/SupplyIcon';
 import { AWARDS, type Team } from '../evac/_game/sim';
 import { NAMES, TEAM_COLORS, TEAM_INK, TEAM_NAMES } from '../evac/_game/supplies';
+import { HowToCards } from '../evac/HowTo';
 import { Figure } from '../flood/_game/Figure';
 import { cleanLook, cleanName, type Look, randomLook } from '../flood/_game/look';
 import { LookStep, Shell, store } from './Phone';
@@ -93,6 +94,14 @@ export function EvacPhone({ code, onLeave }: { code: string; onLeave: (why: stri
     return () => clearInterval(t);
   }, [step, hello]);
 
+  // While in the room, a sign of life every few seconds, so the big screen knows who is still here.
+  useEffect(() => {
+    if (!inRoom) return;
+    const ping = () => lobby.current?.send('ping', { pid: pid.current });
+    const t = setInterval(ping, 3000);
+    return () => clearInterval(t);
+  }, [inRoom]);
+
   const heard = st?.rdy === true;
   useEffect(() => {
     if (step !== 'play' || heard) return;
@@ -158,8 +167,13 @@ export function EvacPhone({ code, onLeave }: { code: string; onLeave: (why: stri
     );
     mine.current = r.channel(playerName(code, pid.current), (event, payload) => {
       if (event === 'st') {
-        setSt(payload as StMsg);
-        if (stepRef.current === 'wait') goStep('play');
+        const o = payload as StMsg;
+        setSt(o);
+        // A new round began while this phone was still on the last one's result.
+        if (stepRef.current === 'wait' || (stepRef.current === 'over' && o.phase !== 'end')) {
+          setRes(null);
+          goStep('play');
+        }
       }
       if (event === 'res') {
         setRes(payload as ResMsg);
@@ -293,15 +307,7 @@ function WaitStep({
           </div>
         ))}
       </div>
-      <div className="rounded-2xl border-[3px] border-ink bg-ink p-4 text-[15px] leading-relaxed text-[#fbf8f2]">
-        <b className="font-display text-lg text-[#f2c230]">วิธีเล่น</b>
-        <ol className="mt-1 list-decimal pl-5">
-          <li>ดูว่าผู้อพยพที่เคาน์เตอร์ทีมเราอยากได้อะไร</li>
-          <li>หยิบของจากชั้นกลาง บางอย่างต้องเอาไปกรอก ชาร์จ หรือประกอบก่อน</li>
-          <li>ใส่ถุงบนโต๊ะแพ็กให้ครบ แล้วยกถุงไปส่งที่เคาน์เตอร์</li>
-          <li>พุ่งชนอีกทีมให้ของหลุด หรือแอบฉกถุงจากโต๊ะเขา!</li>
-        </ol>
-      </div>
+      <HowToCards />
       <div className="flex-1" />
       <p className="text-center font-semibold" role="status">
         {status}
@@ -496,6 +502,14 @@ function Controller({
             <span className="truncate text-[13px] text-[#8a4a1f]">
               {st?.a ? `หยิบ/วาง: ${st.a}` : 'เดินไปใกล้ชั้นหรือโต๊ะ'}
             </span>
+            {st?.go && (
+              <span
+                className="truncate text-[13px] font-bold"
+                style={{ color: team === 0 ? '#b45309' : TEAM_COLORS[1] }}
+              >
+                ➜ {st.go}
+              </span>
+            )}
           </div>
         </div>
         {st?.hold === 'bag' && (
@@ -554,15 +568,19 @@ function Controller({
           </button>
           <button
             type="button"
-            aria-label="ทำ กดค้างเพื่อโยน"
+            aria-label="เอาของออกจากถุง หรือกดค้างเพื่อโยน"
             className={`grid size-28 cursor-pointer place-items-center rounded-full border-4 border-ink bg-[#f2c230] font-display text-xl font-bold leading-tight ${press(down.b)}`}
             {...hold('b')}
           >
             <span>
-              ทำ
+              {st?.b.startsWith('เอา') ? 'เอาออก' : 'โยน'}
               <br />
               <span className="text-xs">
-                {st?.charge != null ? `แรง ${Math.round(st.charge * 100)}%` : st?.b ? st.b.slice(0, 18) : 'ค้าง = โยน'}
+                {st?.charge != null
+                  ? `แรง ${Math.round(st.charge * 100)}%`
+                  : st?.b.startsWith('เอา')
+                    ? 'ชิ้นล่าสุด'
+                    : 'ถือของ กดค้าง'}
               </span>
             </span>
           </button>

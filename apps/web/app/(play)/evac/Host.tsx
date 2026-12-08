@@ -10,7 +10,7 @@ import { Figure } from '../flood/_game/Figure';
 import { cleanLook, cleanName, type Look, randomLook } from '../flood/_game/look';
 import { sound } from '../flood/_game/sound';
 import { Bot } from './_game/bot';
-import { type Pop, scene } from './_game/draw';
+import { loadArt, type Pop, scene } from './_game/draw';
 import {
   cleanInput,
   type Hello,
@@ -45,6 +45,7 @@ import {
 } from './_game/sim';
 import { TEAM_COLORS, TEAM_INK, TEAM_NAMES } from './_game/supplies';
 import { saveEvacRound } from './actions';
+import { HowToStrip } from './HowTo';
 
 interface Seat {
   pid: string;
@@ -56,9 +57,15 @@ interface Seat {
   sent?: string;
   sentAt?: number;
   ready?: boolean;
+  /** When the big screen last heard from this phone. */
+  seen?: number;
 }
 
 const READY_WAIT = 25_000;
+/** A phone not heard from for this long has left: out of the lobby, or standing still in a round. */
+const GONE_AFTER = 10_000;
+/** How long a phone the host took out is kept from coming straight back. */
+const KICK_FOR = 60_000;
 const STEP = 1 / 60;
 const BOT_NAMES = ['บอตฝน', 'บอตจ๋า', 'บอตต้น', 'บอตเมย์', 'บอตบอส', 'บอตมิว', 'บอตแก้ม', 'บอตโอ๊ต'];
 const TEAM_BG = ['#f6c79a', '#a9c8e6'] as const;
@@ -97,6 +104,8 @@ function HostGame() {
   const phaseRef = useRef<RoomPhase>('lobby');
   const lobby = useRef<Channel | null>(null);
   const sim = useRef<EvacSim | null>(null);
+  const kicked = useRef(new Map<string, number>());
+  const [, setNow] = useState(0);
 
   const roomMsg = useCallback((): Room => {
     const list = seatsRef.current;
@@ -137,6 +146,7 @@ function HostGame() {
   }, []);
 
   useEffect(() => {
+    loadArt();
     const room = newCode();
     setCode(room);
     setOrigin(window.location.origin);
@@ -148,8 +158,17 @@ function HostGame() {
     rt.onState = setNetState;
     setNetState(rt.state);
 
+    /** A sign of life from a phone; one that had dropped out of a round gets its player back. */
+    const heard = (pid: string) => {
+      const seat = seatsRef.current.find((s) => s.pid === pid);
+      if (!seat) return;
+      const was = seat.seen ?? 0;
+      seat.seen = Date.now();
+      if (phaseRef.current === 'play' && Date.now() - was > GONE_AFTER) sim.current?.back(pid);
+    };
     const joinSeat = (pid: string) =>
       rt.channel(playerName(room, pid), (event, payload) => {
+        heard(pid);
         if (event === 'rd') {
           const seat = seatsRef.current.find((s) => s.pid === pid);
           if (seat) seat.ready = true;
@@ -173,6 +192,16 @@ function HostGame() {
       const pid = o.pid;
       const list = [...seatsRef.current];
       const seat = list.find((s) => s.pid === pid);
+      if (event === 'ping') {
+        // A phone the big screen has lost (it went on to a new round, or was taken out) hears so.
+        if (seat) heard(pid);
+        else lobby.current?.send('welcome', { pid, ok: false, why: 'ไม่ได้อยู่ในห้องนี้แล้ว เข้าห้องใหม่อีกครั้งนะ' });
+        return;
+      }
+      if ((kicked.current.get(pid) ?? 0) > Date.now()) {
+        lobby.current?.send('welcome', { pid, ok: false, why: 'เจ้าของห้องเชิญออกจากห้องแล้ว' });
+        return;
+      }
       if (event === 'bye') {
         if (!seat) return;
         if (phaseRef.current === 'lobby') {
@@ -181,6 +210,7 @@ function HostGame() {
         } else sim.current?.leave(pid);
         return;
       }
+      if (seat) heard(pid);
       if (event === 'team') {
         if (!seat || phaseRef.current !== 'lobby' || !isTeam(o.team) || seat.team === o.team) return;
         if (!freeUp(list, o.team)) {
@@ -220,15 +250,36 @@ function HostGame() {
       let team: Team = people(0) <= people(1) ? 0 : 1;
       if (!freeUp(list, team)) team = (1 - team) as Team;
       freeUp(list, team);
-      list.push({ pid, name: cleanName(o.name), look: cleanLook(o.look), team, kind: 'phone', ch: joinSeat(pid) });
+      list.push({
+        pid,
+        name: cleanName(o.name),
+        look: cleanLook(o.look),
+        team,
+        kind: 'phone',
+        ch: joinSeat(pid),
+        seen: Date.now(),
+      });
       update(list);
       lobby.current?.send('welcome', { pid, ok: true });
       sound('pick');
     });
 
     const tick = setInterval(() => lobby.current?.send('room', roomMsg()), 4000);
+    // Phones that have gone quiet: out of the room between rounds, standing still during one.
+    const sweep = setInterval(() => {
+      const now = Date.now();
+      const quiet = (s: Seat) => s.kind === 'phone' && now - (s.seen ?? now) > GONE_AFTER;
+      if (phaseRef.current === 'play') {
+        for (const s of seatsRef.current) if (quiet(s)) sim.current?.leave(s.pid);
+      } else if (seatsRef.current.some(quiet)) {
+        for (const s of seatsRef.current) if (quiet(s)) s.ch?.leave();
+        update(seatsRef.current.filter((s) => !quiet(s)));
+      }
+      setNow(now);
+    }, 2000);
     return () => {
       clearInterval(tick);
+      clearInterval(sweep);
       rt.close();
     };
   }, [update, roomMsg, freeUp]);
@@ -248,8 +299,14 @@ function HostGame() {
   };
   const kick = (pid: string) => {
     const list = seatsRef.current;
-    list.find((s) => s.pid === pid)?.ch?.leave();
-    update(list.filter((s) => s.pid !== pid));
+    const seat = list.find((s) => s.pid === pid);
+    if (!seat) return;
+    if (seat.kind === 'phone') {
+      kicked.current.set(pid, Date.now() + KICK_FOR);
+      lobby.current?.send('welcome', { pid, ok: false, why: 'เจ้าของห้องเชิญออกจากห้องแล้ว' });
+    }
+    seat.ch?.leave();
+    update(list.filter((s) => s !== seat));
   };
   const swap = (pid: string) => {
     const list = [...seatsRef.current];
@@ -289,6 +346,8 @@ function HostGame() {
     for (const seat of list) {
       seat.sent = undefined;
       seat.ready = seat.kind !== 'phone';
+      // Everyone starts the round counted as here; the sweep notices who is not.
+      if (seat.kind === 'phone') seat.seen = Date.now();
     }
     sim.current = s;
     setOver(null);
@@ -418,19 +477,35 @@ function Lobby({
                 look={dressed(s.look, team)}
                 pose="idle"
                 face={team === 0 ? 1 : -1}
-                height={170}
+                height={140}
                 label={`ตัวละครของ${s.name}`}
               />
-              <span className="flex gap-2 text-sm text-ink">
-                {s.kind === 'phone' ? 'มือถือ' : s.kind === 'bot' ? 'บอต' : 'ลูกศร Z X C'}
-                <button type="button" className="cursor-pointer underline" onClick={() => onSwap(s.pid)}>
-                  ย้ายฝั่ง
+              <span className="text-sm font-semibold text-ink">
+                {s.kind === 'phone'
+                  ? Date.now() - (s.seen ?? 0) > 5000
+                    ? 'มือถือ · สัญญาณหาย'
+                    : 'มือถือ'
+                  : s.kind === 'bot'
+                    ? 'บอต'
+                    : 'ลูกศร Z X C'}
+              </span>
+              <span className="flex gap-1.5">
+                <button
+                  type="button"
+                  aria-label={`ย้าย${s.name}ไปอีกทีม`}
+                  className="h-9 cursor-pointer rounded-xl border-[3px] border-ink bg-surface px-2.5 text-sm font-bold"
+                  onClick={() => onSwap(s.pid)}
+                >
+                  ⇄ ย้ายฝั่ง
                 </button>
-                {s.kind !== 'phone' && (
-                  <button type="button" className="cursor-pointer underline" onClick={() => onKick(s.pid)}>
-                    เอาออก
-                  </button>
-                )}
+                <button
+                  type="button"
+                  aria-label={`เอา${s.name}ออกจากห้อง`}
+                  className="h-9 cursor-pointer rounded-xl border-[3px] border-ink bg-[#e5482e] px-2.5 text-sm font-bold text-[#fbf8f2]"
+                  onClick={() => onKick(s.pid)}
+                >
+                  ✕ เตะออก
+                </button>
               </span>
             </div>
           ))}
@@ -501,9 +576,11 @@ function Lobby({
         {side(1)}
       </div>
 
+      <HowToStrip />
+
       <footer className="flex flex-wrap items-center gap-3 border-ink border-t-4 bg-[#d8c8a8] px-6 py-4 md:px-12">
         <span className="rounded-xl border-[3px] border-ink bg-surface px-4 py-2">
-          <b>ย้ายฝั่ง</b> กดบนมือถือในห้องรอ
+          <b>ย้ายฝั่ง</b> กดบนมือถือ หรือกดใต้ตัวละครบนจอนี้
         </span>
         <span className="rounded-xl border-[3px] border-ink bg-surface px-4 py-2">
           <b>ทีมละไม่เกิน</b> {MAX_TEAM} คน
@@ -776,7 +853,7 @@ function Play({
               <p className="font-display text-3xl font-bold">
                 ดูว่าผู้อพยพที่เคาน์เตอร์อยากได้อะไร หยิบจากชั้นกลาง ใส่ถุงบนโต๊ะแพ็ก แล้วยกไปส่ง
               </p>
-              <p className="text-xl">หยิบ/วาง · ทำ (ค้าง = โยน) · พุ่งชนให้ของหลุด</p>
+              <p className="text-xl">ถือของอยู่ ลูกศรสีทีมจะชี้ว่าต้องเอาไปไหน</p>
             </div>
           </div>
         )}

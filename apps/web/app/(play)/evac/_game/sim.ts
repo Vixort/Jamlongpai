@@ -31,7 +31,10 @@ export const CAT_PTS = 50;
 const QUEUE = 3;
 export const WATER_T = 3;
 export const PLUG_T = 5;
-export const BENCH_T = 1.2;
+/** Seconds a thing lies on the floor before someone tidies it away; the last few it blinks. */
+export const LOOSE_LIFE = 10;
+export const BAG_LIFE = 16;
+export const BLINK = 3;
 
 export type Team = 0 | 1;
 export interface Input {
@@ -50,12 +53,12 @@ export interface Rect {
   w: number;
   h: number;
 }
-export type StationKind = 'water' | 'plug' | 'bench' | 'pack';
+export type StationKind = 'water' | 'plug' | 'pack';
 export interface Station extends Rect {
   id: number;
   kind: StationKind;
   team: Team;
-  /** What sits on it: one thing on the water tap and the plug, up to two on the bench. */
+  /** What sits on it: one thing on the water tap and on the plug. */
   items: Kind[];
   /** Seconds of filling, charging or work done. */
   t: number;
@@ -99,7 +102,6 @@ export interface Player {
   dashCd: number;
   /** Seconds the throw button has been held while carrying something. */
   charge: number;
-  working: boolean;
   slipCd: number;
   kx: number;
   ky: number;
@@ -119,6 +121,8 @@ export interface Loose {
   /** Seconds of flight left and in all; 0 on the floor. */
   fly: number;
   flyAll: number;
+  /** Seconds it has lain on the floor. */
+  age: number;
   bag?: Kind[];
   tint?: Team;
   by?: string;
@@ -147,31 +151,21 @@ const L = (
   vest: false,
 });
 export const PEOPLE: Kindof[] = [
-  { name: 'ยาย', wants: ['medicine', 'water'], patience: 60, look: L('#f1c9a5', 'bun', '#e9e4dc', '#b5537a') },
-  {
-    name: 'แม่ลูกอ่อน',
-    wants: ['milk', 'diaper', 'water'],
-    patience: 48,
-    look: L('#e8b48a', 'long', '#2b2622', '#2f6b2a'),
-  },
+  { name: 'ยาย', wants: ['medicine', 'water'], patience: 58, look: L('#f1c9a5', 'bun', '#e9e4dc', '#b5537a') },
+  { name: 'แม่ลูกอ่อน', wants: ['milk', 'water'], patience: 50, look: L('#e8b48a', 'long', '#2b2622', '#2f6b2a') },
   {
     name: 'ลุงชาวนา',
-    wants: ['flashlightOn', 'raincoat', 'noodle'],
-    patience: 55,
+    wants: ['noodle', 'water'],
+    patience: 52,
     look: L('#c68a5a', 'round', '#6f6a62', '#8a6a3d', 'cap'),
   },
-  { name: 'เด็ก', wants: ['whistle', 'noodle'], patience: 34, look: L('#f6d3b3', 'spiky', '#2b2622', '#f2c230') },
-  {
-    name: 'คนพาแมว',
-    wants: ['catfood', 'water', 'powerbank'],
-    patience: 52,
-    look: L('#e8b48a', 'bun', '#6b3e1f', '#6d4c9a'),
-  },
+  { name: 'เด็ก', wants: ['milk', 'noodle'], patience: 40, look: L('#f6d3b3', 'spiky', '#2b2622', '#f2c230') },
+  { name: 'พี่วัยรุ่น', wants: ['powerbank', 'noodle'], patience: 50, look: L('#e8b48a', 'bun', '#6b3e1f', '#6d4c9a') },
 ];
 export const GRUMPY: Kindof = {
   name: 'ลุงขี้บ่น',
-  wants: ['docs', 'flashlightOn', 'medicine', 'water'],
-  patience: 48,
+  wants: ['medicine', 'powerbank', 'noodle', 'water'],
+  patience: 50,
   look: L('#c68a5a', 'round', '#1d1b18', '#3a4a6b'),
 };
 
@@ -202,8 +196,8 @@ export const EVENT_NAMES: Record<EventKind, string> = {
 };
 export const EVENT_HINTS: Record<EventKind, string> = {
   leak: 'เอาถังรองน้ำไปวางใต้จุดรั่ว ไม่งั้นลื่นล้ม',
-  blackout: 'ปลั๊กหยุดชาร์จ ไฟฉายพร้อมใช้ส่องได้กว้าง',
-  donation: 'ของหายากกลางห้อง ใครถึงก่อนได้ก่อน',
+  blackout: 'ปลั๊กหยุดชาร์จ มองเห็นแค่รอบตัว',
+  donation: 'ของฟรีกลางห้อง ใครถึงก่อนได้ก่อน',
   flood: 'ครึ่งล่างเดินช้าลง เดินแถวบนแทน',
   cat: 'แมวคาบของจากถุง จับได้ +50',
   grumpy: 'ขอ 4 อย่าง ส่งทันได้คะแนนสองเท่า',
@@ -249,6 +243,8 @@ export interface Status {
   /** What the two buttons would do right now. */
   a: string;
   b: string;
+  /** Where the arrow on the big screen points this player, in words. */
+  go: string;
   score: [number, number];
   points: number;
   down: boolean;
@@ -295,24 +291,21 @@ const LAYOUT: [StationKind, number, number, number, number][] = [
   ['plug', 440, 160, 100, 90],
   ['pack', 340, 430, 170, 110],
   ['pack', 340, 660, 170, 110],
-  ['bench', 560, 770, 150, 100],
 ];
-export const SHELF_X = 630;
-export const SHELF_W = 340;
-const SHELF_COL = (SHELF_W - 20) / 6;
+/** The shelf against the back wall: one row of boxes. Keep in step with scripts/evac-assets.py. */
+export const SHELF_X = 595;
+export const SHELF_W = 410;
+export const SHELF_N = 5;
+export const SHELF_COL = (SHELF_W - 20) / SHELF_N;
+/** The middle of each box on the shelf. */
+export const shelfX = (i: number) => SHELF_X + 10 + (i + 0.5) * SHELF_COL;
 /** Where the people in each queue stand. */
 export const QUEUE_Y = [330, 500, 670, 830];
 export const mirrorX = (team: Team, x: number) => (team === 0 ? x : W - x);
 export const inDeliver = (team: Team, x: number) => (team === 0 ? x < 322 : x > W - 322);
 
-export const BENCH_OUT: Partial<Record<Kind, true>> = { flashlightOn: true, docs: true };
-const BENCH_IN: Kind[] = ['flashlight', 'battery', 'docsLoose'];
-export const benchRecipe = (s: Station): Kind | null =>
-  s.items.includes('docsLoose')
-    ? 'docs'
-    : s.items.includes('flashlight') && s.items.includes('battery')
-      ? 'flashlightOn'
-      : null;
+/** What a tap or plug turns a thing into, once it is done. */
+const MADE: Partial<Record<Kind, true>> = { water: true, powerbank: true };
 
 const rectDist = (r: Rect, x: number, y: number) =>
   Math.hypot(Math.max(r.x - x, 0, x - (r.x + r.w)), Math.max(r.y - y, 0, y - (r.y + r.h)));
@@ -320,13 +313,24 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 /** Is every wanted thing in the bag, counting doubles? */
 export function covers(bag: Kind[], wants: Kind[]) {
+  return missing(bag, wants).length === 0;
+}
+/** Things still missing from a bag for one person, counting doubles. */
+export function missing(bag: Kind[], wants: Kind[]) {
   const left = [...bag];
+  const out: Kind[] = [];
   for (const w of wants) {
     const i = left.indexOf(w);
-    if (i < 0) return false;
-    left.splice(i, 1);
+    if (i < 0) out.push(w);
+    else left.splice(i, 1);
   }
-  return true;
+  return out;
+}
+
+export interface Guide {
+  x: number;
+  y: number;
+  label: string;
 }
 
 interface Act {
@@ -376,7 +380,7 @@ export class EvacSim {
           wait: 0,
         });
     this.addBuckets();
-    this.shelf = this.rand() < 0.5 ? [...SHELF] : [...SHELF.slice(0, 6).reverse(), ...SHELF.slice(6).reverse()];
+    this.shelf = this.rand() < 0.5 ? [...SHELF] : [...SHELF].reverse();
     // Both teams get the same people in the same order.
     for (let i = 0; i < 60; i++) this.order.push(Math.floor(this.rand() * PEOPLE.length));
     const all: EventKind[] = ['leak', 'blackout', 'donation', 'flood', 'cat', 'grumpy'];
@@ -429,7 +433,6 @@ export class EvacSim {
       dash: 0,
       dashCd: 0,
       charge: 0,
-      working: false,
       slipCd: 0,
       kx: 0,
       ky: 0,
@@ -440,12 +443,12 @@ export class EvacSim {
 
   setInput(id: string, input: Input) {
     const p = this.players.find((x) => x.id === id);
-    if (p) p.input = input;
+    if (p && !p.gone) p.input = input;
   }
 
   /** Puts a thing on the floor. */
   drop(o: { kind: Kind; x: number; y: number; vx: number; vy: number; bag?: Kind[]; tint?: Team }) {
-    const it: Loose = { id: this.ids++, z: 0, fly: 0, flyAll: 0, ...o };
+    const it: Loose = { id: this.ids++, z: 0, fly: 0, flyAll: 0, age: 0, ...o };
     this.loose.push(it);
     // Keep the floor from filling up: the oldest plain thing goes first.
     if (this.loose.length > 44) {
@@ -462,20 +465,24 @@ export class EvacSim {
     p.gone = true;
     p.input = { ...NO_INPUT };
   }
+  /** A phone that dropped out and came back. */
+  back(id: string) {
+    const p = this.players.find((x) => x.id === id);
+    if (p) p.gone = false;
+  }
 
   queueOf(team: Team) {
     return this.queue.filter((e) => e.team === team && e.state === 'wait');
   }
 
-  shelfAt(x: number, row: 0 | 1): Kind {
-    const col = clamp(Math.floor((x - SHELF_X - 10) / SHELF_COL), 0, 5);
-    return this.shelf[row * 6 + col] as Kind;
+  shelfAt(x: number): Kind {
+    const col = clamp(Math.floor((x - SHELF_X - 10) / SHELF_COL), 0, SHELF_N - 1);
+    return this.shelf[col] as Kind;
   }
-  /** Where to stand to take a thing off the shelf, and which button: 0 = A (bottom row), 1 = B (top row). */
-  shelfSpot(kind: Kind): { x: number; row: 0 | 1 } | null {
+  /** Where to stand to take a thing off the shelf. */
+  shelfSpot(kind: Kind): number | null {
     const i = this.shelf.indexOf(kind);
-    if (i < 0) return null;
-    return { x: SHELF_X + 10 + ((i % 6) + 0.5) * SHELF_COL, row: i < 6 ? 1 : 0 };
+    return i < 0 ? null : shelfX(i);
   }
   nearShelf(p: Player) {
     return p.y < 312 && p.x > SHELF_X - 16 && p.x < SHELF_X + SHELF_W + 16;
@@ -531,7 +538,7 @@ export class EvacSim {
     return best;
   }
 
-  /** What A does right now for this player. */
+  /** What A does right now for this player: take, put, lift a bag or hand it over. */
   private actA(p: Player): Act | null {
     const near = this.nearStations(p);
     if (p.hold) {
@@ -557,28 +564,31 @@ export class EvacSim {
                 this.emit({ k: 'sfx', s: 'pick' });
               },
             };
+          if (k !== 'bag' && s.bag && s.bag.length >= PACK_MAX) return { label: 'ถุงเต็มแล้ว', run: () => {} };
         }
         if (s.kind === 'water' && !s.items.length && k === 'bottle')
           return { label: 'วางขวดกรอกน้ำ', run: () => this.place(p, s) };
         if (s.kind === 'plug' && !s.items.length && k === 'powerbankLow')
           return { label: 'เสียบชาร์จ', run: () => this.place(p, s) };
-        if (s.kind === 'bench' && BENCH_IN.includes(k) && s.items.length < 2 && !s.items.includes(k))
-          return { label: `วาง${NAMES[k]}บนโต๊ะ`, run: () => this.place(p, s) };
       }
       if (k === 'bag' && inDeliver(p.team, p.x)) return { label: 'ส่งถุงให้ผู้อพยพ', run: () => this.deliver(p) };
       return { label: k === 'bag' ? 'วางถุงลงพื้น' : 'วางลงพื้น', run: () => this.letGo(p, p.dx * 60, p.dy * 60) };
     }
+    // Something on the floor right at the feet comes first; a table next comes before one further off.
     const l = this.nearLoose(p);
-    if (l)
-      return {
-        label: `หยิบ${NAMES[l.kind]}`,
-        run: () => {
-          this.loose.splice(this.loose.indexOf(l), 1);
-          this.take(p, l.kind, l.bag, l.tint);
-        },
-      };
+    const ld = l ? Math.hypot(l.x - p.x, l.y - p.y) : Infinity;
+    const pickLoose = l
+      ? {
+          label: `หยิบ${NAMES[l.kind]}`,
+          run: () => {
+            this.loose.splice(this.loose.indexOf(l), 1);
+            this.take(p, l.kind, l.bag, l.tint);
+          },
+        }
+      : null;
+    if (pickLoose && ld < 30) return pickLoose;
     for (const s of near) {
-      if (s.kind === 'pack' && s.bag) {
+      if (s.kind === 'pack' && s.bag?.length) {
         const bag = s.bag;
         const steal = s.team !== p.team;
         return {
@@ -587,7 +597,7 @@ export class EvacSim {
             s.bag = null;
             s.wait = 1;
             this.take(p, 'bag', bag, s.team);
-            if (steal && bag.length) {
+            if (steal) {
               p.stats.steals++;
               this.pop(p.x, p.y - 150, 'ฉก!', 'info');
             }
@@ -595,16 +605,14 @@ export class EvacSim {
         };
       }
       if (s.kind !== 'pack' && s.items.length) {
-        const i = s.items.findIndex((k) => BENCH_OUT[k]);
-        const at = i >= 0 ? i : s.items.length - 1;
-        const kind = s.items[at] as Kind;
+        const kind = s.items[0] as Kind;
         return {
           label: `หยิบ${NAMES[kind]}`,
           run: () => {
-            s.items.splice(at, 1);
+            s.items = [];
             s.t = 0;
             this.take(p, kind);
-            if (s.team !== p.team && (kind === 'water' || kind === 'powerbank' || BENCH_OUT[kind])) {
+            if (s.team !== p.team && MADE[kind]) {
               p.stats.steals++;
               this.pop(p.x, p.y - 150, 'ฉก!', 'info');
             }
@@ -612,26 +620,89 @@ export class EvacSim {
         };
       }
     }
+    if (pickLoose) return pickLoose;
     if (this.nearShelf(p)) {
-      const k = this.shelfAt(p.x, 1);
+      const k = this.shelfAt(p.x);
       return { label: `หยิบ${NAMES[k]}`, run: () => this.take(p, k) };
     }
     return null;
   }
 
-  /** What B does: work the bench, wind up a throw, or take from the shelf's top row. */
-  private actB(p: Player): { label: string; kind: 'work' | 'throw' | 'shelf' } | null {
-    const bench = this.nearStations(p).find((s) => s.kind === 'bench' && benchRecipe(s));
-    if (bench) return { label: `ประกอบ (ค้างไว้)`, kind: 'work' };
+  /** What B does: take the last thing back out of a bag on a table, or wind up a throw. */
+  private actB(p: Player): { label: string; kind: 'out' | 'throw'; run?: () => void } | null {
     if (p.hold) return { label: 'ค้างไว้แล้วปล่อยเพื่อโยน', kind: 'throw' };
-    if (this.nearShelf(p)) return { label: `หยิบ${NAMES[this.shelfAt(p.x, 0)]}`, kind: 'shelf' };
+    const s = this.nearStations(p).find((x) => x.kind === 'pack' && x.bag?.length);
+    if (s?.bag) {
+      const bag = s.bag;
+      const k = bag[bag.length - 1] as Kind;
+      return {
+        label: `เอา${NAMES[k]}ออกจากถุง`,
+        kind: 'out',
+        run: () => {
+          bag.pop();
+          this.take(p, k);
+          if (s.team !== p.team) {
+            p.stats.steals++;
+            this.pop(p.x, p.y - 150, 'ฉก!', 'info');
+          }
+        },
+      };
+    }
     return null;
+  }
+
+  /**
+   * Where a player should take what it holds: the tap for an empty bottle, the plug for a flat power
+   * bank, a pack table whose bag is short of it, the counter for a bag someone is waiting for. With
+   * empty hands, a bag that is ready to go. Null when there is nowhere useful.
+   */
+  guide(p: Player): Guide | null {
+    const team = p.team;
+    const mine = this.stations.filter((s) => s.team === team);
+    const at = (s: Station, label: string): Guide => ({ x: s.x + s.w / 2, y: s.y + s.h / 2, label });
+    const q = this.queueOf(team).sort((a, b) => a.patience - b.patience);
+    const near = (list: Station[]) =>
+      list.sort((a, b) => rectDist(a, p.x, p.y) - rectDist(b, p.x, p.y))[0] as Station | undefined;
+    const k = p.hold;
+    if (!k) {
+      const ready = near(
+        mine.filter((s) => s.kind === 'pack' && s.bag?.length && q.some((e) => covers(s.bag ?? [], e.wants))),
+      );
+      return ready ? at(ready, 'ถุงครบแล้ว ยกไปส่ง') : null;
+    }
+    if (k === 'bucket') {
+      const d = this.puddles.find(
+        (x) => x.drip && !this.loose.some((l) => l.kind === 'bucket' && Math.hypot(l.x - x.x, l.y - x.y) < 46),
+      );
+      return d ? { x: d.x, y: d.y, label: 'วางถังใต้จุดรั่ว' } : null;
+    }
+    if (k === 'bottle') {
+      const s = mine.find((x) => x.kind === 'water');
+      return s ? at(s, 'ไปจุดกรอกน้ำ') : null;
+    }
+    if (k === 'powerbankLow') {
+      const s = mine.find((x) => x.kind === 'plug');
+      return s ? at(s, 'ไปจุดชาร์จ') : null;
+    }
+    if (k === 'bag') {
+      const e = q.find((x) => covers(p.bag, x.wants));
+      if (e) return { x: mirrorX(team, 302), y: clamp(e.y, MIN_Y, MAX_Y), label: `ส่งให้${e.who.name}ที่เคาน์เตอร์` };
+      const free = near(mine.filter((s) => s.kind === 'pack' && s.bag === null));
+      return free ? at(free, 'ของยังไม่ครบ วางถุงคืนโต๊ะ') : null;
+    }
+    if (!isWantable(k)) return null;
+    // The table whose bag, for someone in the queue, still lacks this.
+    const packs = mine.filter((s) => s.kind === 'pack' && s.bag && s.bag.length < PACK_MAX);
+    const needs = packs.filter((s) => q.some((e) => missing(s.bag ?? [], e.wants).includes(k)));
+    const s = near(needs.length ? needs : packs);
+    if (!s) return null;
+    return at(s, needs.length ? `ใส่${NAMES[k]}ลงถุงที่โต๊ะแพ็ก` : 'ยังไม่มีใครขอ วางที่โต๊ะแพ็กไว้ก่อน');
   }
 
   private place(p: Player, s: Station) {
     if (!p.hold) return;
     s.items.push(p.hold);
-    if (s.kind !== 'bench') s.t = 0;
+    s.t = 0;
     p.hold = null;
     this.emit({ k: 'sfx', s: 'pick' });
   }
@@ -692,7 +763,6 @@ export class EvacSim {
     p.kx = vx;
     p.ky = vy;
     p.dash = 0;
-    p.working = false;
     p.stats.falls++;
   }
 
@@ -715,6 +785,7 @@ export class EvacSim {
       bag: p.hold === 'bag' ? p.bag : [],
       a: a?.label ?? '',
       b: b?.label ?? '',
+      go: playing ? (this.guide(p)?.label ?? '') : '',
       score: this.score,
       points: p.stats.points,
       down: p.down > 0 || p.stun > 0,
@@ -776,12 +847,10 @@ export class EvacSim {
     if (press('c') && p.dashCd <= 0) {
       p.dash = 0.2;
       p.dashCd = 1.5;
-      p.working = false;
       this.emit({ k: 'sfx', s: 'boing' });
     }
     let speed = (p.hold === 'bag' ? BAG_SPEED : SPEED) * Math.min(1, mag);
     if (this.wet && p.y > 620) speed *= 0.5;
-    if (p.working) speed = 0;
     let vx = mag > 0.25 ? (inp.x / Math.max(1, mag)) * speed : 0;
     let vy = mag > 0.25 ? (inp.y / Math.max(1, mag)) * speed : 0;
     if (p.dash > 0) {
@@ -817,24 +886,8 @@ export class EvacSim {
 
     if (press('a')) this.actA(p)?.run();
     const b = this.actB(p);
-    if (press('b') && b?.kind === 'shelf') this.take(p, this.shelfAt(p.x, 0));
-    p.working = inp.b && b?.kind === 'work' && p.dash <= 0;
-    if (p.working) {
-      const s = this.nearStations(p).find((x) => x.kind === 'bench' && benchRecipe(x));
-      if (s) {
-        s.t += dt;
-        if (s.t >= BENCH_T) {
-          const out = benchRecipe(s) as Kind;
-          s.items = s.items.filter((k) => (out === 'docs' ? k !== 'docsLoose' : k !== 'flashlight' && k !== 'battery'));
-          s.items.push(out);
-          s.t = 0;
-          p.working = false;
-          this.pop(s.x + s.w / 2, s.y - 30, `${NAMES[out]}!`, 'info');
-          this.emit({ k: 'sfx', s: 'save' });
-        }
-      }
-    }
-    if (p.hold && inp.b && b?.kind === 'throw') p.charge += dt;
+    if (press('b') && b?.kind === 'out') b.run?.();
+    else if (p.hold && inp.b && b?.kind === 'throw') p.charge += dt;
     else if (p.hold && p.last.b && !inp.b && p.charge > 0) this.throwIt(p);
     else p.charge = 0;
   }
@@ -908,6 +961,12 @@ export class EvacSim {
           l.vy *= 0.25;
         }
       } else {
+        // Things left lying about are tidied away; buckets stay for the leaks.
+        l.age += dt;
+        if (l.kind !== 'bucket' && l.age > (l.kind === 'bag' ? BAG_LIFE : LOOSE_LIFE)) {
+          this.loose.splice(i, 1);
+          continue;
+        }
         const f = Math.exp(-6 * dt);
         l.vx *= f;
         l.vy *= f;
@@ -1041,7 +1100,7 @@ export class EvacSim {
       this.emit({ k: 'sfx', s: 'splash' });
     }
     if (k === 'donation') {
-      const rare: Kind[] = ['powerbank', 'flashlightOn', 'docs', 'water', 'medicine', 'milk', 'water', 'noodle'];
+      const rare: Kind[] = ['powerbank', 'water', 'medicine', 'milk', 'water', 'noodle', 'powerbank', 'milk'];
       rare.forEach((kind, i) => {
         this.drop({
           kind,

@@ -44,48 +44,24 @@ export const NAMES: Record<Kind, string> = {
   bucket: 'ถังรองน้ำ',
 };
 
-/** What an evacuee can ask for: things that go in a bag as they are. */
-export const WANTABLE: Kind[] = [
-  'water',
-  'noodle',
-  'flashlightOn',
-  'medicine',
-  'milk',
-  'diaper',
-  'whistle',
-  'raincoat',
-  'powerbank',
-  'docs',
-  'catfood',
-];
+/**
+ * What an evacuee can ask for: five things, so a glance at a speech bubble is enough. The other
+ * kinds are only pictures for the safety tips after the round.
+ */
+export const WANTABLE: Kind[] = ['water', 'noodle', 'medicine', 'milk', 'powerbank'];
 export const isWantable = (k: Kind) => WANTABLE.includes(k);
 
 /** The raw thing on the shelf that a wanted thing is made from. */
 export const RAW: Partial<Record<Kind, Kind>> = {
   water: 'bottle',
-  flashlightOn: 'flashlight',
   powerbank: 'powerbankLow',
-  docs: 'docsLoose',
 };
 
 /**
- * The shared shelf, top row then bottom row, six across. Things wanted about as often sit the same
- * distance from each side; each round may flip it left to right.
+ * The shared shelf: one row of five boxes. Water, asked for most, sits in the middle; each round may
+ * flip the rest left to right so neither side is always nearer.
  */
-export const SHELF: Kind[] = [
-  'catfood',
-  'flashlight',
-  'bottle',
-  'noodle',
-  'battery',
-  'powerbankLow',
-  'milk',
-  'whistle',
-  'medicine',
-  'docsLoose',
-  'raincoat',
-  'diaper',
-];
+export const SHELF: Kind[] = ['noodle', 'medicine', 'bottle', 'milk', 'powerbankLow'];
 
 export const ORANGE = '#ef7d22';
 export const BLUE = '#1f6fb2';

@@ -1,25 +1,29 @@
 import { figure, type Pose } from '../../flood/_game/draw';
 import {
-  BENCH_T,
-  benchRecipe,
+  BAG_LIFE,
+  BLINK,
   type Cat,
   type EvacSim,
   type Evacuee,
-  FLOOR_Y,
+  type Guide,
   H,
+  LOOSE_LIFE,
   type Loose,
   mirrorX,
   PLUG_T,
   type Player,
-  SHELF_W,
   SHELF_X,
   type Station,
+  shelfX,
   W,
   WATER_T,
 } from './sim';
-import { drawSupply, TEAM_COLORS } from './supplies';
+import { drawSupply, type Kind, TEAM_COLORS } from './supplies';
 
-/** The room on the big screen, drawn from the design: a hall seen from above at an angle. */
+/**
+ * The room on the big screen. The hall, the shelf and the tables are pictures drawn by
+ * scripts/evac-assets.py; everything that moves or changes is drawn here on top.
+ */
 
 type C = CanvasRenderingContext2D;
 const INK = '#1d1b18';
@@ -34,6 +38,58 @@ export interface Pop {
   tone: 'good' | 'bad' | 'info';
   age: number;
 }
+
+// ——— the pictures ———
+
+const ART = '/games/evac/';
+/** How far each table's picture reaches past its rectangle: side, top, bottom. Same as the script's SPRITE. */
+const SPRITE: Record<Station['kind'], [number, number, number]> = {
+  water: [10, 70, 14],
+  plug: [10, 60, 14],
+  pack: [10, 20, 16],
+};
+/** Where shelf.webp sits, and the glass of the two windows the rain runs down. Same as the script. */
+const SHELF_BOX = [SHELF_X - 6, 84, 422, 142] as const;
+const WINDOWS = [
+  [60, 30, 180, 100],
+  [1360, 30, 180, 100],
+] as const;
+export const ART_FILES = [
+  'room',
+  'shelf',
+  'shelf-front',
+  'water-0',
+  'water-1',
+  'plug-0',
+  'plug-1',
+  'pack-0',
+  'pack-1',
+] as const;
+const images = new Map<string, HTMLImageElement>();
+/** The picture, once it has loaded; until then the room is drawn plainly. */
+function art(name: (typeof ART_FILES)[number]) {
+  let im = images.get(name);
+  if (!im) {
+    im = new Image();
+    im.decoding = 'async';
+    im.src = `${ART}${name}.webp`;
+    images.set(name, im);
+  }
+  return im.complete && im.naturalWidth ? im : null;
+}
+/** Starts loading every picture, so they are ready before the round. */
+export function loadArt() {
+  for (const n of ART_FILES) art(n);
+}
+
+/** Short names for the labels on the shelf's boxes. */
+const SHORT: Partial<Record<Kind, string>> = {
+  noodle: 'อาหารแห้ง',
+  medicine: 'ยา',
+  bottle: 'ขวดเปล่า',
+  milk: 'นมผง',
+  powerbankLow: 'แบตหมด',
+};
 
 function box(c: C, x: number, y: number, w: number, h: number, r: number, fill: string, line = 4) {
   c.beginPath();
@@ -58,7 +114,7 @@ function pill(c: C, text: string, x: number, y: number, bg: string, fg: string, 
 function ring(c: C, x: number, y: number, r: number, f: number, color: string) {
   c.beginPath();
   c.arc(x, y, r, 0, Math.PI * 2);
-  c.fillStyle = 'rgba(29,27,24,.55)';
+  c.fillStyle = 'rgba(29,27,24,.6)';
   c.fill();
   c.beginPath();
   c.moveTo(x, y);
@@ -69,113 +125,101 @@ function ring(c: C, x: number, y: number, r: number, f: number, color: string) {
 }
 
 function room(c: C, now: number, calm: boolean) {
-  c.fillStyle = '#efe6d4';
-  c.fillRect(0, 0, W, H);
-  c.fillStyle = 'rgba(29,27,24,.07)';
-  for (let x = 0; x < W; x += 76) c.fillRect(x, FLOOR_Y, 2, H - FLOOR_Y);
-  for (let y = FLOOR_Y; y < H; y += 76) c.fillRect(0, y, W, 2);
-  // The line down the middle.
-  c.globalAlpha = 0.55;
-  for (let y = FLOOR_Y; y < H; y += 48) {
-    c.fillStyle = '#f2c230';
-    c.fillRect(797, y, 6, 24);
-    c.fillStyle = INK;
-    c.fillRect(797, y + 24, 6, 24);
+  const bg = art('room');
+  if (bg) c.drawImage(bg, 0, 0, W, H);
+  else {
+    c.fillStyle = '#e0b47a';
+    c.fillRect(0, 0, W, H);
+    c.fillStyle = '#d8c8a8';
+    c.fillRect(0, 0, W, 214);
   }
-  c.globalAlpha = 1;
-  c.fillStyle = '#d8c8a8';
-  c.fillRect(0, 0, W, 200);
-  c.fillStyle = '#8a6a3d';
-  c.fillRect(0, 196, W, 18);
-  c.fillStyle = INK;
-  c.fillRect(0, 196, W, 4);
-  c.fillRect(0, 210, W, 4);
-  // Windows with the rain outside.
-  for (const wx of [380, 1030]) {
+  // Rain down the windows.
+  for (const [wx, wy, ww, wh] of WINDOWS) {
     c.save();
-    box(c, wx, 34, 190, 120, 8, '#435367');
     c.beginPath();
-    c.roundRect(wx + 2, 36, 186, 116, 6);
+    c.rect(wx + 3, wy + 3, ww - 6, wh - 6);
     c.clip();
-    c.strokeStyle = 'rgba(255,255,255,.25)';
+    c.strokeStyle = 'rgba(220,235,255,.35)';
     c.lineWidth = 2;
-    const off = calm ? 0 : (now * 240) % 30;
-    for (let i = -6; i < 12; i++) {
-      const x0 = wx + i * 30 - off * 0.27;
+    const off = calm ? 0 : (now * 260) % 34;
+    for (let i = -4; i < 10; i++) {
+      const x0 = wx + i * 26 - off * 0.3;
       c.beginPath();
-      c.moveTo(x0 + 40, 36 + off - 30);
-      c.lineTo(x0, 200 + off - 30);
+      c.moveTo(x0 + 34, wy - 34 + off);
+      c.lineTo(x0, wy + wh + off);
       c.stroke();
     }
     c.restore();
   }
-  // The counters where the people queue.
-  box(c, 250, 240, 32, 620, 8, TEAM_COLORS[0]);
-  box(c, 1318, 240, 32, 620, 8, TEAM_COLORS[1]);
 }
 
 function shelf(c: C, sim: EvacSim) {
-  const cell = (SHELF_W - 20 - 30) / 6;
-  box(c, SHELF_X, 92, SHELF_W, 20 + cell * 2 + 6, 10, '#8a6a3d');
+  const back = art('shelf');
+  const front = art('shelf-front');
+  const [bx, by, bw, bh] = SHELF_BOX;
+  if (back) c.drawImage(back, bx, by, bw, bh);
+  else box(c, bx, by, bw, bh - 20, 8, '#8fa3b8');
   sim.shelf.forEach((k, i) => {
-    const x = SHELF_X + 10 + (i % 6) * (cell + 6);
-    const y = 102 + Math.floor(i / 6) * (cell + 6);
-    box(c, x, y, cell, cell, 6, '#efe2c6', 2);
-    drawSupply(c, k, x + cell / 2, y + cell / 2, cell - 6);
+    drawSupply(c, k, shelfX(i), 134, 52);
   });
-  pill(c, 'ชั้นของบริจาค · ใช้ร่วมกัน', 800, 238, INK, CREAM);
-}
-
-const LOOKS: Record<Station['kind'], [string, string, string]> = {
-  water: ['#8dbbe0', '#4b8cc4', 'ตู้กรอกน้ำ'],
-  plug: ['#b9b2a6', '#857e73', 'ปลั๊กชาร์จ'],
-  bench: ['#f2c230', '#c49a1f', 'โต๊ะประกอบ'],
-  pack: ['#e9d9b8', '#b89a6a', 'โต๊ะแพ็ก'],
-};
-
-function station(c: C, sim: EvacSim, s: Station, now: number) {
-  const [top, front, name] = LOOKS[s.kind];
-  const fh = Math.min(34, s.h * 0.34);
-  box(c, s.x, s.y, s.w, s.h, 10, front);
-  box(c, s.x, s.y, s.w, s.h - fh, 10, top);
-  c.fillStyle = TEAM_COLORS[s.team];
-  c.fillRect(s.x + 8, s.y + s.h - fh + 6, 10, fh - 12);
-  c.font = `600 14px ${FONT}`;
-  c.fillStyle = s.kind === 'plug' || s.kind === 'water' ? CREAM : INK;
+  if (front) c.drawImage(front, bx, by, bw, bh);
+  c.font = `700 12px ${FONT}`;
+  c.fillStyle = INK;
   c.textAlign = 'center';
   c.textBaseline = 'middle';
-  c.fillText(name, s.x + s.w / 2 + 6, s.y + s.h - fh / 2);
+  sim.shelf.forEach((k, i) => {
+    c.fillText(SHORT[k] ?? '', shelfX(i), 180);
+  });
+  pill(c, 'ชั้นของบริจาค ใช้ร่วมกัน กดหยิบ/วางใต้ช่อง', 800, 240, INK, CREAM, 14);
+}
+
+function station(c: C, sim: EvacSim, s: Station) {
+  const im = art(`${s.kind}-${s.team}` as (typeof ART_FILES)[number]);
+  const [side, top, bottom] = SPRITE[s.kind];
+  if (im) c.drawImage(im, s.x - side, s.y - top, s.w + side * 2, s.h + top + bottom);
+  else box(c, s.x, s.y, s.w, s.h, 10, s.kind === 'pack' ? '#e9d9b8' : '#b9c8d6');
   const cx = s.x + s.w / 2;
-  const cy = s.y + (s.h - fh) / 2;
   if (s.kind === 'water' || s.kind === 'plug') {
     const k = s.items[0];
+    const y = s.kind === 'water' ? s.y + 50 : s.y + 50;
     if (k) {
-      drawSupply(c, k, cx, cy, 46);
-      const busy = (s.kind === 'water' && k === 'bottle') || (s.kind === 'plug' && k === 'powerbankLow');
-      if (busy) ring(c, s.x + s.w - 16, s.y + 16, 14, s.t / (s.kind === 'water' ? WATER_T : PLUG_T), '#3ecf8e');
-      else ring(c, s.x + s.w - 16, s.y + 16, 14, 1, '#f2c230');
+      drawSupply(c, k, cx, y, s.kind === 'water' ? 44 : 40);
+      const busy = k === 'bottle' || k === 'powerbankLow';
+      ring(
+        c,
+        s.x + s.w - 6,
+        s.y + 36,
+        15,
+        busy ? s.t / (s.kind === 'water' ? WATER_T : PLUG_T) : 1,
+        busy ? '#3ecf8e' : '#f2c230',
+      );
+      if (!busy) pill(c, 'พร้อมแล้ว!', cx, s.y - (s.kind === 'water' ? 0 : 6), '#3ecf8e', INK, 13);
     }
-    if (s.kind === 'plug' && sim.dark && k === 'powerbankLow') pill(c, 'ไฟดับ', cx, s.y - 12, '#b3261e', CREAM, 13);
-  }
-  if (s.kind === 'bench') {
-    s.items.forEach((k, i) => {
-      drawSupply(c, k, cx + (s.items.length === 1 ? 0 : i === 0 ? -30 : 30), cy, 42);
-    });
-    if (benchRecipe(s)) ring(c, s.x + s.w - 16, s.y + 16, 14, s.t / BENCH_T, '#3ecf8e');
+    if (s.kind === 'plug' && sim.dark && k === 'powerbankLow')
+      pill(c, 'ไฟดับ หยุดชาร์จ', cx, s.y + 6, '#b3261e', CREAM, 13);
   }
   if (s.kind === 'pack') {
+    const cy = s.y + 38;
     if (s.bag) {
-      drawSupply(c, 'bag', cx - 34, cy, 58, TEAM_COLORS[s.team]);
+      drawSupply(c, 'bag', cx - 40, cy, 62, TEAM_COLORS[s.team]);
       s.bag.forEach((k, i) => {
         drawSupply(c, k, cx + 4 + (i % 2) * 34, cy - 16 + Math.floor(i / 2) * 32, 30);
       });
+      if (!s.bag.length) {
+        c.font = `600 12px ${FONT}`;
+        c.fillStyle = '#5a534a';
+        c.textAlign = 'center';
+        c.textBaseline = 'middle';
+        c.fillText('ถุงว่าง', cx + 22, cy);
+      }
     } else {
-      c.font = `500 13px ${FONT}`;
+      c.font = `600 13px ${FONT}`;
       c.fillStyle = '#5a534a';
+      c.textAlign = 'center';
+      c.textBaseline = 'middle';
       c.fillText('ถุงใหม่กำลังมา…', cx, cy);
     }
   }
-  void now;
 }
 
 function evacuee(c: C, e: Evacuee, now: number, calm: boolean) {
@@ -192,25 +236,26 @@ function evacuee(c: C, e: Evacuee, now: number, calm: boolean) {
   });
   if (!leaving) {
     // The speech bubble: what they want, and how long they will wait.
-    const bw = 156;
-    const bx = e.team === 0 ? 86 : 1360;
+    const bw = 158;
+    const bx = e.team === 0 ? 86 : 1356;
     const n = e.wants.length;
-    const size = n > 3 ? 30 : 34;
-    const bh = size + 30;
-    const by = y - 76;
+    const size = n > 3 ? 32 : 40;
+    const bh = size + 32;
+    const by = y - 78;
     const low = e.patience / e.max < 0.3;
     box(c, bx, by, bw, bh, 12, CREAM, 3);
     if (low) {
-      c.lineWidth = 3;
-      c.strokeStyle = '#b3261e';
+      c.lineWidth = 4;
+      c.strokeStyle = '#e5482e';
       c.stroke();
     }
+    const gap = (bw - 16 - n * size) / Math.max(1, n - 1);
     e.wants.forEach((k, i) => {
-      drawSupply(c, k, bx + 8 + size / 2 + i * (size + 2), by + 6 + size / 2, size);
+      drawSupply(c, k, bx + 8 + size / 2 + i * (size + Math.min(gap, 10)), by + 6 + size / 2, size);
     });
     const f = Math.max(0, e.patience / e.max);
-    box(c, bx + 8, by + bh - 16, bw - 16, 9, 4, '#e9e4dc', 2);
-    box(c, bx + 8, by + bh - 16, (bw - 16) * f, 9, 4, f < 0.3 ? '#e5482e' : f < 0.6 ? '#f2c230' : '#3ecf8e', 2);
+    box(c, bx + 8, by + bh - 17, bw - 16, 10, 4, '#e9e4dc', 2);
+    box(c, bx + 8, by + bh - 17, (bw - 16) * f, 10, 4, f < 0.3 ? '#e5482e' : f < 0.6 ? '#f2c230' : '#3ecf8e', 2);
     if (e.double) pill(c, `${e.who.name} ×2`, bx + bw / 2, by - 12, '#e5482e', CREAM, 13);
   }
   c.restore();
@@ -219,12 +264,11 @@ function evacuee(c: C, e: Evacuee, now: number, calm: boolean) {
 function poseOf(p: Player): Pose {
   if (p.down > 0) return 'ragdoll';
   if (p.stun > 0) return 'stun';
-  if (p.hold) return p.moving ? 'hold' : 'hold';
-  if (p.working) return 'hold';
+  if (p.hold) return 'hold';
   return p.moving ? 'run' : 'idle';
 }
 
-function player(c: C, sim: EvacSim, p: Player, now: number, calm: boolean) {
+function player(c: C, p: Player, now: number, calm: boolean) {
   const h = 130;
   const pose = poseOf(p);
   if (p.dash > 0 && !calm) {
@@ -254,6 +298,7 @@ function player(c: C, sim: EvacSim, p: Player, now: number, calm: boolean) {
   c.textAlign = 'center';
   c.textBaseline = 'middle';
   c.fillText(p.name, p.x, ty + 1);
+  if (p.gone) pill(c, 'หลุด', p.x, ty - 26, '#b3261e', CREAM, 13);
   if (p.charge > 0 && p.hold) {
     const f = Math.min(1, p.charge / 0.8);
     box(c, p.x - 30, ty - 30, 60, 10, 5, '#34404f', 2);
@@ -269,14 +314,18 @@ function player(c: C, sim: EvacSim, p: Player, now: number, calm: boolean) {
     c.stroke();
     c.setLineDash([]);
   }
-  if (p.working) ring(c, p.x, ty - 30, 12, (now * 2) % 1, '#f2c230');
-  void sim;
 }
 
 function loose(c: C, l: Loose, now: number, calm: boolean) {
+  // About to be tidied away: it blinks.
+  const life = l.kind === 'bag' ? BAG_LIFE : LOOSE_LIFE;
+  const fading = l.kind !== 'bucket' && !l.fly && l.age > life - BLINK;
+  if (fading && !calm && Math.floor(now * 7) % 2) return;
   const bob = l.fly || calm ? 0 : Math.sin(now * 3 + l.id) * 2;
   c.save();
-  c.globalAlpha = 0.2;
+  if (fading && calm) c.globalAlpha = 0.5;
+  c.save();
+  c.globalAlpha *= 0.2;
   c.beginPath();
   c.ellipse(l.x, l.y, 18, 6, 0, 0, Math.PI * 2);
   c.fillStyle = INK;
@@ -295,6 +344,53 @@ function loose(c: C, l: Loose, now: number, calm: boolean) {
     l.bag.forEach((k, i) => {
       drawSupply(c, k, l.x - (l.bag?.length ?? 1) * 9 + 9 + i * 18, y - 30, 18);
     });
+  c.restore();
+}
+
+/** An arrow in the player's colour from the player toward where its thing should go, and a marker there. */
+function guide(c: C, p: Player, g: Guide, now: number, calm: boolean) {
+  const col = TEAM_COLORS[p.team];
+  c.save();
+  c.lineWidth = 3;
+  c.strokeStyle = INK;
+  c.lineJoin = 'round';
+  c.fillStyle = col;
+  // The marker, bobbing over the place.
+  const bob = calm ? 0 : Math.sin(now * 6 + p.x) * 6;
+  const mx = g.x;
+  const my = g.y - 42 + bob;
+  c.beginPath();
+  c.moveTo(mx - 9, my - 30);
+  c.lineTo(mx + 9, my - 30);
+  c.lineTo(mx + 9, my - 12);
+  c.lineTo(mx + 21, my - 12);
+  c.lineTo(mx, my + 10);
+  c.lineTo(mx - 21, my - 12);
+  c.lineTo(mx - 9, my - 12);
+  c.closePath();
+  c.fill();
+  c.stroke();
+  // The arrow beside the player, unless it is already there.
+  const dx = g.x - p.x;
+  const dy = g.y - p.y;
+  const d = Math.hypot(dx, dy);
+  if (d > 80) {
+    const ux = dx / d;
+    const uy = dy / d;
+    const cx = p.x + ux * 62;
+    const cy = p.y - 34 + uy * 46;
+    c.translate(cx, cy);
+    c.rotate(Math.atan2(uy, ux));
+    c.beginPath();
+    c.moveTo(22, 0);
+    c.lineTo(-8, -17);
+    c.lineTo(-2, 0);
+    c.lineTo(-8, 17);
+    c.closePath();
+    c.fill();
+    c.stroke();
+  }
+  c.restore();
 }
 
 function cat(c: C, k: Cat, now: number, calm: boolean) {
@@ -350,14 +446,13 @@ function blackout(c: C, sim: EvacSim) {
   if (!d) return;
   d.globalCompositeOperation = 'source-over';
   d.clearRect(0, 0, W / 2, H / 2);
-  d.fillStyle = 'rgba(8,10,18,.9)';
+  d.fillStyle = 'rgba(8,10,18,.88)';
   d.fillRect(0, 0, W / 2, H / 2);
   d.globalCompositeOperation = 'destination-out';
   for (const p of sim.players) {
-    const lit = p.hold === 'flashlightOn';
-    const r = lit ? 150 : 70;
-    const x = (lit ? p.x + p.dx * 60 : p.x) / 2;
-    const y = (p.y - 60 + (lit ? p.dy * 60 : 0)) / 2;
+    const r = 80;
+    const x = p.x / 2;
+    const y = (p.y - 60) / 2;
     const g = d.createRadialGradient(x, y, r * 0.4, x, y, r);
     g.addColorStop(0, 'rgba(0,0,0,1)');
     g.addColorStop(1, 'rgba(0,0,0,0)');
@@ -379,13 +474,14 @@ export function scene(c: C, sim: EvacSim, now: number, pops: Pop[], calm: boolea
     c.strokeStyle = '#4b8cc4';
     c.stroke();
   }
-  for (const s of sim.stations) station(c, sim, s, now);
+  for (const s of sim.stations) if (s.kind !== 'pack') station(c, sim, s);
   for (const e of sim.queue) evacuee(c, e, now, calm);
 
-  // Everything standing on the floor, back to front.
+  // Everything standing on the floor, back to front; a pack table hides the legs of whoever is behind it.
   const things: { y: number; draw: () => void }[] = [];
+  for (const s of sim.stations) if (s.kind === 'pack') things.push({ y: s.y + s.h, draw: () => station(c, sim, s) });
   for (const l of sim.loose) things.push({ y: l.y, draw: () => loose(c, l, now, calm) });
-  for (const p of sim.players) if (!p.gone) things.push({ y: p.y, draw: () => player(c, sim, p, now, calm) });
+  for (const p of sim.players) things.push({ y: p.y, draw: () => player(c, p, now, calm) });
   const k = sim.cat;
   if (k) things.push({ y: k.y, draw: () => cat(c, k, now, calm) });
   things.sort((a, b) => a.y - b.y);
@@ -411,6 +507,14 @@ export function scene(c: C, sim: EvacSim, now: number, pops: Pop[], calm: boolea
     c.fillRect(0, 620, W, 5);
   }
   if (sim.dark) blackout(c, sim);
+
+  // People's arrows, over the dark too: computer players find their own way.
+  if (sim.t >= 0 && !sim.over)
+    for (const p of sim.players) {
+      if (p.bot || p.gone || p.down > 0) continue;
+      const g = sim.guide(p);
+      if (g) guide(c, p, g, now, calm);
+    }
 
   for (const p of pops) {
     const f = p.age / 1.2;

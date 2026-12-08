@@ -1,9 +1,9 @@
 import {
-  benchRecipe,
   covers,
   type EvacSim,
   type Input,
   mirrorX,
+  missing,
   NO_INPUT,
   type Player,
   type Rect,
@@ -11,29 +11,16 @@ import {
 } from './sim';
 import type { Kind } from './supplies';
 
-type Press = 'a' | 'b' | 'hold-b' | null;
+type Press = 'a' | 'b' | null;
 interface Goal {
   x: number;
   y: number;
   press: Press;
 }
 
-/** Things still missing from a bag for one person, counting doubles. */
-function missing(bag: Kind[], wants: Kind[]) {
-  const left = [...bag];
-  const out: Kind[] = [];
-  for (const w of wants) {
-    const i = left.indexOf(w);
-    if (i < 0) out.push(w);
-    else left.splice(i, 1);
-  }
-  return out;
-}
-
-/** Where to stand to use a table: below the ones on the wall, above the bench, beside a pack table. */
+/** Where to stand to use a table: below the ones on the wall, beside a pack table. */
 function spot(s: Station): { x: number; y: number } {
   if (s.kind === 'water' || s.kind === 'plug') return { x: s.x + s.w / 2, y: s.y + s.h + 24 };
-  if (s.kind === 'bench') return { x: s.x + s.w / 2, y: s.y - 24 };
   return { x: s.team === 0 ? s.x + s.w + 30 : s.x - 30, y: s.y + s.h / 2 };
 }
 
@@ -123,7 +110,6 @@ export class Bot {
     const r = { ...inp };
     if (press === 'a') r.a = !this.lastA;
     if (press === 'b') r.b = !this.lastB;
-    if (press === 'hold-b') r.b = true;
     if (r.c) r.c = !this.lastC;
     this.lastA = r.a;
     this.lastB = r.b;
@@ -173,21 +159,16 @@ export class Bot {
     if (!bag) return null;
     if (covers(bag, target.wants) && !p.hold) return { ...spot(table), press: 'a' };
     const need = missing(bag, target.wants);
+    // A full bag that is no use to anyone: take the last thing back out.
+    if (!p.hold && bag.length >= 4 && need.length) return { ...spot(table), press: 'b' };
 
     if (p.hold) {
       const k = p.hold;
       if (need.includes(k)) return { ...spot(table), press: 'a' };
       const water = mine('water');
       const plug = mine('plug');
-      const bench = mine('bench');
       if (k === 'bottle' && !water.items.length) return { ...spot(water), press: 'a' };
       if (k === 'powerbankLow' && !plug.items.length) return { ...spot(plug), press: 'a' };
-      if (
-        (k === 'flashlight' || k === 'battery' || k === 'docsLoose') &&
-        bench.items.length < 2 &&
-        !bench.items.includes(k)
-      )
-        return { ...spot(bench), press: 'a' };
       // Something no one needs: put it down here.
       return { x: p.x, y: p.y, press: 'a' };
     }
@@ -210,22 +191,11 @@ export class Bot {
     const ready = sim.stations.find((s) => s.team === team && s.kind !== 'pack' && s.items.includes(k));
     if (ready) return { ...spot(ready), press: 'a' };
     const shelf = (kind: Kind): Goal | null => {
-      const s = sim.shelfSpot(kind);
-      return s ? { x: s.x, y: 262, press: s.row === 0 ? 'a' : 'b' } : null;
+      const x = sim.shelfSpot(kind);
+      return x === null ? null : { x, y: 262, press: 'a' };
     };
     if (k === 'water') return mine('water').items.length ? null : shelf('bottle');
     if (k === 'powerbank') return mine('plug').items.length ? null : shelf('powerbankLow');
-    if (k === 'flashlightOn' || k === 'docs') {
-      const bench = mine('bench');
-      const r = benchRecipe(bench);
-      if (r === k) return { ...spot(bench), press: 'hold-b' };
-      const parts: Kind[] = k === 'docs' ? ['docsLoose'] : ['flashlight', 'battery'];
-      const lack = parts.find((x) => !bench.items.includes(x));
-      if (!lack || bench.items.length >= 2) return null;
-      // Someone on the team may already be bringing it.
-      if (sim.players.some((o) => o.team === team && o.hold === lack)) return null;
-      return shelf(lack);
-    }
     return shelf(k);
   }
 }
