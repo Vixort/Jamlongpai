@@ -6,6 +6,7 @@ import { type Channel, Realtime } from '../_party/realtime';
 import { Figure } from '../flood/_game/Figure';
 import { cleanLook, cleanName, type Look, randomLook } from '../flood/_game/look';
 import { ITEMS } from '../rally/_game/items';
+import { Minimap } from '../rally/_game/Minimap';
 import { MAPS } from '../rally/_game/maps';
 import { PixelIcon } from '../rally/_game/PixelIcon';
 import { Playback } from '../rally/_game/playback';
@@ -30,7 +31,7 @@ import {
   type Welcome,
 } from '../rally/_game/protocol';
 import { type DriverInput, REACH, TEAM_COLORS, TEAM_NAMES, type ThrowerInput } from '../rally/_game/sim';
-import { buildTrack } from '../rally/_game/track';
+import { buildTrack, type Track } from '../rally/_game/track';
 import { type Cam, World } from '../rally/_game/world3d';
 import { LookStep, store } from './Phone';
 
@@ -484,7 +485,7 @@ function RallyPlay({
       <canvas ref={canvas} className="absolute inset-0 block h-full w-full" />
       {loaded && hud && (
         <>
-          <TopBar hud={hud} color={color} team={team} />
+          <TopBar hud={hud} color={color} team={team} track={track} view={lastView} />
           {role === 'driver' ? (
             <DriverPad hud={hud} send={sendRef} lastView={lastView} team={team} />
           ) : (
@@ -589,7 +590,19 @@ function Rotate() {
   );
 }
 
-function TopBar({ hud, color, team }: { hud: Hud; color: string; team: number }) {
+function TopBar({
+  hud,
+  color,
+  team,
+  track,
+  view,
+}: {
+  hud: Hud;
+  color: string;
+  team: number;
+  track: Track;
+  view: React.RefObject<View | null>;
+}) {
   const left = Math.max(0, Math.ceil(210 - Math.max(0, hud.t)));
   return (
     <div className="pointer-events-none absolute top-2 right-2 left-2 flex items-start justify-between gap-2">
@@ -604,18 +617,21 @@ function TopBar({ hud, color, team }: { hud: Hud; color: string; team: number })
           </b>
         </span>
       </div>
-      <div className="w-40 rounded-xl bg-[rgba(11,15,20,0.78)] px-3 py-1.5">
-        <div className="h-2 rounded-full bg-[#2d6191]">
-          <div
-            className="h-full rounded-full"
-            style={{ width: `${Math.min(100, (hud.s / Math.max(1, hud.len)) * 100)}%`, background: color }}
-          />
+      <div className="flex items-start gap-2">
+        <div className="w-40 rounded-xl bg-[rgba(11,15,20,0.78)] px-3 py-1.5">
+          <div className="h-2 rounded-full bg-[#2d6191]">
+            <div
+              className="h-full rounded-full"
+              style={{ width: `${Math.min(100, (hud.s / Math.max(1, hud.len)) * 100)}%`, background: color }}
+            />
+          </div>
+          <p className="mt-0.5 text-center text-xs text-[#c9d4dc]">อีก {Math.max(0, hud.len - hud.s)} ม. ถึงศูนย์อพยพ</p>
         </div>
-        <p className="mt-0.5 text-center text-xs text-[#c9d4dc]">อีก {Math.max(0, hud.len - hud.s)} ม. ถึงศูนย์อพยพ</p>
+        <span className="rounded-xl bg-[rgba(11,15,20,0.78)] px-3 py-1 font-['Pixelify_Sans',monospace] text-xl">
+          {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
+        </span>
       </div>
-      <span className="rounded-xl bg-[rgba(11,15,20,0.78)] px-3 py-1 font-['Pixelify_Sans',monospace] text-xl">
-        {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}
-      </span>
+      <Minimap track={track} view={view} team={team} size={116} />
     </div>
   );
 }
@@ -652,8 +668,9 @@ function DriverPad({
   team: number;
 }) {
   const inp = useRef<DriverInput>({ st: 0, dr: false, br: false, n: 0, i: 0, tr: 0, pl: 0 });
-  const steer = useRef<{ id: number; x: number } | null>(null);
-  const knob = useRef<HTMLSpanElement>(null);
+  // Which arrow is held (-1 left, 1 right, 0 none) and since when: the wheel turns in over a beat.
+  const steer = useRef<{ id: number; dir: number; at: number } | null>(null);
+  const [held, setHeld] = useState(0);
   const [air, setAir] = useState(false);
   const [drift, setDrift] = useState(false);
   const push = useCallback((urgent = false) => send.current({ d: driverWire(inp.current) }, urgent), [send]);
@@ -667,49 +684,65 @@ function DriverPad({
     return () => clearInterval(t);
   }, [push, lastView, team]);
 
-  const onSteer = (e: RPointerEvent<HTMLDivElement>) => {
-    if (e.type === 'pointerdown') {
-      e.currentTarget.setPointerCapture(e.pointerId);
-      steer.current = { id: e.pointerId, x: e.clientX };
-    }
-    const s = steer.current;
-    if (!s || s.id !== e.pointerId) return;
+  // Kart-style arrows: hold ◀ or ▶; slide the thumb across to switch. Half lock at once, full lock
+  // after a quarter of a second, so a tap is a small correction.
+  const onSteer = (e: RPointerEvent<HTMLFieldSetElement>) => {
+    if (e.type === 'pointerdown') e.currentTarget.setPointerCapture(e.pointerId);
+    else if (steer.current?.id !== e.pointerId) return;
     if (e.type === 'pointerup' || e.type === 'pointercancel') {
       steer.current = null;
       inp.current.st = 0;
-    } else {
-      inp.current.st = Math.max(-1, Math.min(1, (e.clientX - s.x) / 70));
+      setHeld(0);
+      push(true);
+      return;
     }
-    if (knob.current) knob.current.style.transform = `translateX(${inp.current.st * 70}px)`;
-    push();
+    const r = e.currentTarget.getBoundingClientRect();
+    const dir = e.clientX < r.left + r.width / 2 ? -1 : 1;
+    if (steer.current?.dir === dir) return;
+    steer.current = { id: e.pointerId, dir, at: performance.now() };
+    inp.current.st = dir * 0.5;
+    setHeld(dir);
+    push(true);
   };
+  useEffect(() => {
+    if (!held) return;
+    const t = setInterval(() => {
+      const s = steer.current;
+      if (!s) return;
+      inp.current.st = s.dir * Math.min(1, 0.5 + (performance.now() - s.at) / 500);
+      push();
+    }, 50);
+    return () => clearInterval(t);
+  }, [held, push]);
   const charges = Math.floor(hud.ch);
   const lvColor = ['#c9d4dc', '#8fd3f4', '#e89b2d', '#b77bff'][hud.lv] ?? '#c9d4dc';
 
   return (
     <>
-      <div
-        role="slider"
-        aria-label="พวงมาลัย ลากซ้ายขวา"
-        aria-valuemin={-100}
-        aria-valuemax={100}
-        aria-valuenow={0}
-        tabIndex={0}
-        className="absolute bottom-0 left-0 h-[70%] w-[45%]"
+      <fieldset
+        aria-label="เลี้ยวซ้ายขวา กดค้างที่ลูกศร"
+        className="absolute bottom-0 left-0 m-0 h-[60%] w-[42%] min-w-0 border-0 p-0"
         onPointerDown={onSteer}
         onPointerMove={onSteer}
         onPointerUp={onSteer}
         onPointerCancel={onSteer}
       >
-        <div className="absolute bottom-8 left-8 flex h-16 w-[220px] items-center justify-center rounded-full border-[3px] border-white/50 bg-[rgba(11,15,20,0.45)]">
-          <span className="absolute left-3 text-2xl opacity-70">◀</span>
-          <span className="absolute right-3 text-2xl opacity-70">▶</span>
-          <span
-            ref={knob}
-            className="size-14 rounded-full border-[3px] border-[#1d1b18] bg-[#f4ecd8] shadow-[0_3px_0_#1d1b18]"
-          />
+        <div className="pointer-events-none absolute bottom-10 left-6 flex gap-4">
+          {[-1, 1].map((d) => (
+            <span
+              key={d}
+              className="flex size-[88px] items-center justify-center rounded-3xl border-4 border-[#1d1b18] font-display text-4xl shadow-[0_5px_0_#1d1b18] transition-transform"
+              style={{
+                background: held === d ? '#f6d14a' : 'rgba(244,236,216,0.88)',
+                color: '#1d1b18',
+                transform: held === d ? 'translateY(4px)' : undefined,
+              }}
+            >
+              {d < 0 ? '◀' : '▶'}
+            </span>
+          ))}
         </div>
-      </div>
+      </fieldset>
       <PullBar
         hud={hud}
         who="driver"

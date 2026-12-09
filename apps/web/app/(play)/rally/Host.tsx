@@ -13,6 +13,7 @@ import { cleanLook, cleanName, type Look, randomLook } from '../flood/_game/look
 import { sound } from '../flood/_game/sound';
 import { DriverBot, ThrowerBot } from './_game/bot';
 import { MAP_LIST, MAPS, type MapId } from './_game/maps';
+import { Minimap } from './_game/Minimap';
 import {
   cleanDriver,
   cleanThrower,
@@ -825,6 +826,7 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
   const [focus, setFocus] = useState(0);
   const goNow = useRef(false);
   const teamNames = useRef<[string, string][]>([]);
+  const lastView = useRef<View | null>(null);
 
   useEffect(() => {
     directorRef.current = director;
@@ -938,6 +940,7 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
         acc -= STEP;
       }
       const view = viewOf(sim);
+      lastView.current = view;
       if (!history.length || view.t > history[history.length - 1]!.t) history.push(view);
       // Four seconds back, and nothing dropped while a replay is still reading it.
       if (!rp) while (history.length && history[0]!.t < sim.t - 4) history.shift();
@@ -1124,7 +1127,7 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
 
       {/* Course strip: where every boat is along the one route. */}
       <div
-        className={`absolute top-4 left-1/2 w-[min(900px,70vw)] -translate-x-1/2 rounded-2xl bg-[rgba(11,15,20,0.78)] px-5 py-3 transition-opacity ${replay ? 'opacity-0' : ''}`}
+        className={`absolute top-4 left-1/2 w-[min(860px,56vw)] -translate-x-1/2 rounded-2xl bg-[rgba(11,15,20,0.78)] px-5 py-3 transition-opacity ${replay ? 'opacity-0' : ''}`}
       >
         <div className="flex items-center justify-between text-sm text-[#c9d4dc]">
           <span>เริ่ม</span>
@@ -1142,6 +1145,11 @@ function Play({ sim, seats, onEnd }: { sim: RallySim; seats: Seat[]; onEnd: (s: 
             />
           ))}
         </div>
+      </div>
+
+      {/* The course from above, top right. */}
+      <div className={`absolute top-4 right-4 transition-opacity ${replay ? 'opacity-0' : ''}`}>
+        <Minimap track={sim.track} view={lastView} size={200} />
       </div>
 
       {/* Standings */}

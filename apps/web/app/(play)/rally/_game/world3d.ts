@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { Backdrop } from './backdrop';
 import { Fx } from './fx';
 import { cloud, kitMat, merge, part, skyDome } from './models3d';
 import { PAL, PIXELS, type PixelKind } from './pixels';
 import { F_BOOST, F_CUT, F_NITRO, F_PROP, F_SHIELD, F_STUN, type View } from './protocol';
 import { angleDiff, TEAM_COLORS } from './sim';
-import { at, cutAt, cutLocal, halfAt, rng, STEP_M, type Track } from './track';
+import { at, cutAt, cutLocal, groundAt, groundS, halfAt, rng, STEP_M, type Track } from './track';
 
 /**
  * The low-poly 3D course, drawn the same on the big screen and on every phone: a flooded Thai
@@ -160,6 +161,8 @@ const UP = new THREE.Vector3(0, 1, 0);
 const AXIS_Z = new THREE.Vector3(0, 0, 1);
 const FOREST_FOG = new THREE.Color('#8fae7f');
 const FOREST_LIGHT = new THREE.Color('#d2ecb4');
+const SMOKE_FOG = new THREE.Color('#9a5f48');
+const SMOKE_LIGHT = new THREE.Color('#ffb27a');
 const SPARK = ['#8fd3f4', '#e89b2d', '#b77bff'];
 const SIREN_ON: [string, string] = ['#ff3b30', '#2f7bff'];
 const SIREN_OFF: [string, string] = ['#5a1a16', '#16285a'];
@@ -233,6 +236,12 @@ export class World {
   private sun = new THREE.DirectionalLight('#fff0d6', 2.0);
   /** 0..1, how far into the flooded forest the camera is looking: greener, shadier, hazier. */
   private forest = 0;
+  /** 0..1, how deep in the smoke of the burning ridge the camera is. */
+  private smoke = 0;
+  /** The far land round a land course, drawn first in its own pass. */
+  private back: Backdrop | null = null;
+  /** Ground height under each item box (land courses). */
+  private boxY: number[] = [];
   private camH = 0;
   private camRoll = 0;
   private shake = 0;
@@ -251,7 +260,9 @@ export class World {
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, phone ? 1.25 : 1.5));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     const map = track.map;
-    this.scene.background = new THREE.Color(map.fog);
+    const land = track.land;
+    if (!land) this.scene.background = new THREE.Color(map.fog);
+    this.renderer.setClearColor(map.fog);
     this.fog = new THREE.Fog(map.fog, phone ? 60 : 100, phone ? 200 : 400);
     this.scene.fog = this.fog;
     this.fov = phone ? 68 : 55;
@@ -269,12 +280,30 @@ export class World {
     // Sky dome, mountains and clouds, all following the camera.
     this.sky = new THREE.Group();
     const r = rng(77);
+    if (land) {
+      // Warm smoky light, and the painted land all round instead of the sky dome and the skyline.
+      this.hemi.color.set('#ffe2c4');
+      this.hemi.groundColor.set('#5a3a2a');
+      this.sun.color.set('#ffc890');
+      let x0 = Infinity;
+      let x1 = -Infinity;
+      let z0 = Infinity;
+      let z1 = -Infinity;
+      for (let i = 0; i < track.n; i++) {
+        x0 = Math.min(x0, track.X[i]!);
+        x1 = Math.max(x1, track.X[i]!);
+        z0 = Math.min(z0, track.Z[i]!);
+        z1 = Math.max(z1, track.Z[i]!);
+      }
+      this.back = new Backdrop((x0 + x1) / 2, (z0 + z1) / 2, map.sky, map.fog, phone);
+      this.boxY = track.boxes.map((b) => groundAt(track, b.x, b.z));
+    }
     const dome = new THREE.Mesh(
       skyDome(far - 25, C.skyTop, map.fog, r),
       new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, side: THREE.DoubleSide, depthWrite: false }),
     );
     dome.renderOrder = -1;
-    this.sky.add(dome);
+    if (!land) this.sky.add(dome);
     const nClouds = phone ? 10 : 22;
     this.clouds = new THREE.InstancedMesh(
       cloud(),
@@ -292,14 +321,16 @@ export class World {
       );
     }
     this.clouds.frustumCulled = false;
-    this.sky.add(this.clouds);
+    if (!land) this.sky.add(this.clouds);
     // A made-up town on the horizon in front of the mountains: two rings of rendered skyline
     // (scripts/rally-skyline.py), hazed by the fog like everything else that far.
     const tl = new THREE.TextureLoader();
-    for (const [name, dist, aspect, order] of [
-      ['far', 0.74, 392 / 2048, -3],
-      ['near', 0.6, 208 / 2048, -2],
-    ] as const) {
+    for (const [name, dist, aspect, order] of land
+      ? []
+      : ([
+          ['far', 0.74, 392 / 2048, -3],
+          ['near', 0.6, 208 / 2048, -2],
+        ] as const)) {
       const R = (far - 25) * dist;
       const reps = 5;
       const h = ((2 * Math.PI * R) / reps) * aspect;
@@ -319,7 +350,7 @@ export class World {
     }
     this.scene.add(this.sky);
 
-    this.buildWater();
+    if (!land) this.buildWater();
     this.loadScenery();
     this.buildCourse();
     this.loadKit();
@@ -353,7 +384,7 @@ export class World {
     this.scene.add(this.glow);
 
     for (let i = 0; i < teams; i++) this.boats.push(this.makeBoat());
-    this.fx = new Fx(this.scene, teams, phone);
+    this.fx = new Fx(this.scene, teams, phone, land);
     this.ringGeo = [new THREE.BufferGeometry(), new THREE.BufferGeometry()];
     for (let i = 0; i < 16; i++) {
       const ring = new THREE.Mesh(this.ringGeo[0], this.kit);
@@ -487,7 +518,10 @@ export class World {
         this.ringGeo = [get('ring'), get('ring_big')];
         for (const a of this.anchors) a.geometry = get('anchor');
         this.boats.forEach((o, i) => {
-          o.hull.geometry = teamPaint(get('boat'), TEAM_COLORS[i] ?? '#888888');
+          o.hull.geometry = teamPaint(
+            get(this.track.land && k.has('pickup') ? 'pickup' : 'boat'),
+            TEAM_COLORS[i] ?? '#888888',
+          );
         });
         for (const [b, name] of this.kitBatches) b.build(this.scene, get(name), this.kit);
         const parts = this.kitPlaced
@@ -521,6 +555,17 @@ export class World {
             o.frustumCulled = !(o as THREE.InstancedMesh).isInstancedMesh;
           }
           if (o.name.startsWith('I_roof')) this.roofs.push(o);
+          // The scenery's flames and burning trees flicker, smoke and throw embers (fx.ts).
+          const im = o as THREE.InstancedMesh;
+          if (im.isInstancedMesh && /flames|burning/.test(`${o.name} ${o.parent?.name}`)) {
+            const top = /burning/.test(`${o.name} ${o.parent?.name}`) ? 6.6 : 0.3;
+            o.updateWorldMatrix(true, false);
+            for (let i = 0; i < im.count; i++) {
+              im.getMatrixAt(i, tmpM);
+              tmpP.setFromMatrixPosition(tmpM.premultiply(o.matrixWorld));
+              this.fx.fires.push(tmpP.x, tmpP.y + top, tmpP.z);
+            }
+          }
           if (o.name.startsWith('spin_')) {
             o.userData.q = o.quaternion.clone();
             this.blades.push(o);
@@ -535,10 +580,11 @@ export class World {
 
   private buildCourse() {
     const t = this.track;
+    const gy = (x: number, z: number) => groundAt(t, x, z);
     // Buoys on both edges of the lane, joined by a floating rope, open at the mouths of the shortcuts.
     const buoys = [new Batch(), new Batch()];
     const ropeMat = new THREE.LineBasicMaterial({ color: '#f4ecd8' });
-    for (const side of [-1, 1]) {
+    for (const side of t.land ? [] : [-1, 1]) {
       const gaps = t.cuts
         .filter((c) => c.side === side)
         .flatMap((c) => [c.s0, c.s1].map((m): [number, number] => [m - c.half - 0.5, m + c.half + 0.5]));
@@ -598,23 +644,24 @@ export class World {
       } else if (rp.size === 3) {
         const p = at(t, rp.s - 6, mid);
         this.kitAt('log', p.x, 0, p.z, p.h);
-      } else if (rp.to !== undefined) {
+      } else if (rp.to !== undefined && !t.land) {
         // A leap's sign points over the roofs to where it lands.
         const p = at(t, rp.s - 5.5, mid);
         const to = at(t, rp.to, 0);
         const h = p.h + angleDiff(Math.atan2(to.x - p.x, to.z - p.z), p.h) * 0.4;
         this.kitAt('sign', p.x, -0.05, p.z, h, (rp.hi - rp.lo) / 4.5);
       } else {
-        across('ramp_deck', rp.s - 5, -0.1, rp.lo, rp.hi, 1.4);
+        const y = groundS(t, rp.s - 5) - 0.1;
+        across('ramp_deck', rp.s - 5, y, rp.lo, rp.hi, 1.4);
         const p = at(t, rp.s - 5, 0);
         for (const l of [rp.lo, rp.hi])
-          this.kitAt('ramp_side', p.x - Math.cos(p.h) * l, -0.1, p.z + Math.sin(p.h) * l, p.h);
+          this.kitAt('ramp_side', p.x - Math.cos(p.h) * l, y, p.z + Math.sin(p.h) * l, p.h);
       }
       const lats = rp.size === 2 ? [-6, 0, 6] : [mid];
       for (const back of rp.size === 2 ? [20, 26, 32] : [14, 18])
         for (const l of lats) {
           const q = at(t, rp.s - back, l);
-          this.kitAt('chevron', q.x, 0.06, q.z, q.h);
+          this.kitAt('chevron', q.x, gy(q.x, q.z) + 0.06, q.z, q.h);
         }
     }
 
@@ -629,9 +676,10 @@ export class World {
         t.pads.length,
       );
       t.pads.forEach((pd, i) => {
-        this.kitAt('pad', pd.x, 0.02, pd.z, pd.h);
+        const y = gy(pd.x, pd.z);
+        this.kitAt('pad', pd.x, y + 0.08, pd.z, pd.h);
         tmpQ.setFromAxisAngle(UP, pd.h);
-        glow.setMatrixAt(i, tmpM.compose(tmpP.set(pd.x, 0.1, pd.z), tmpQ, tmpS.set(1, 1, 1)));
+        glow.setMatrixAt(i, tmpM.compose(tmpP.set(pd.x, y + 0.16, pd.z), tmpQ, tmpS.set(1, 1, 1)));
       });
       this.scene.add(glow);
     }
@@ -687,7 +735,7 @@ export class World {
     // Floating junk
     [0, 1, 2].forEach((ki) => {
       const b = new Batch();
-      for (const d of t.debris.filter((x) => x.kind === ki)) b.add(d.x, 0.15, d.z, d.s, d.r / 1.4);
+      for (const d of t.debris.filter((x) => x.kind === ki && !t.land)) b.add(d.x, 0.15, d.z, d.s, d.r / 1.4);
       this.kitBatches.push([b, `junk${ki}`]);
     });
 
@@ -700,13 +748,13 @@ export class World {
         part(new THREE.CylinderGeometry(0.9, 1.0, 0.5, 8), '#f4f4f4', { p: [-w, 0.1, 0] }),
         part(new THREE.CylinderGeometry(0.9, 1.0, 0.5, 8), '#f4f4f4', { p: [w, 0.1, 0] }),
       ]);
-      this.stat(arch, p.x, 0, p.z, p.h);
+      this.stat(arch, p.x, gy(p.x, p.z), p.z, p.h);
       arch.dispose();
       const banner = new THREE.Mesh(
         new THREE.BoxGeometry(w * 1.05, w * 0.26, 0.25),
         new THREE.MeshBasicMaterial({ map: bannerTex(text, color, '#ffffff') }),
       );
-      banner.position.set(p.x, w * 0.62 - w * 0.2, p.z);
+      banner.position.set(p.x, gy(p.x, p.z) + w * 0.62 - w * 0.2, p.z);
       banner.rotation.y = p.h;
       this.scene.add(banner);
       if (checker) {
@@ -715,7 +763,7 @@ export class World {
           new THREE.PlaneGeometry(w * 2, 2).rotateX(-Math.PI / 2),
           new THREE.MeshBasicMaterial({ map: tex }),
         );
-        strip.position.set(p.x, 0.04, p.z);
+        strip.position.set(p.x, gy(p.x, p.z) + 0.06, p.z);
         strip.rotation.y = p.h;
         this.scene.add(strip);
       }
@@ -736,13 +784,14 @@ export class World {
         part(new THREE.CylinderGeometry(0.1, 0.1, 5, 5), '#9aa0a6', { p: [0, 1.5, 1.8] }),
       ]);
       // Posts sit across the lane direction, so the board faces the boats coming up.
-      this.stat(posts, p.x, -1, p.z, p.h + Math.PI / 2);
+      const py = groundS(t, s);
+      this.stat(posts, p.x, py - 1, p.z, p.h + Math.PI / 2);
       posts.dispose();
       const board = new THREE.Mesh(
         new THREE.BoxGeometry(4.6, 1.2, 0.15),
         new THREE.MeshBasicMaterial({ map: bannerTex(zone.name, '#1f5fa8', '#ffffff') }),
       );
-      board.position.set(p.x, 3.4, p.z);
+      board.position.set(p.x, py + 3.4, p.z);
       board.rotation.y = p.h;
       this.scene.add(board);
     }
@@ -827,7 +876,11 @@ export class World {
     const seats: THREE.Vector3[] = [];
     for (let i = 0; i < MAXSEATS; i++)
       seats.push(
-        new THREE.Vector3(i % 2 ? -0.55 : 0.55, 0.75 + Math.floor(i / 6) * 0.9, -0.5 - Math.floor((i % 6) / 2) * 0.62),
+        new THREE.Vector3(
+          i % 2 ? -0.55 : 0.55,
+          (this.track.land ? 1.2 : 0.75) + Math.floor(i / 6) * 0.9,
+          -0.5 - Math.floor((i % 6) / 2) * 0.62,
+        ),
       );
     this.scene.add(g);
     return { g, body, hull, sparks, flame, shield, prop, wake, shadow, sirens, seats, mh: 0, lx: NaN, lz: NaN };
@@ -867,7 +920,8 @@ export class World {
     v.boats.forEach((b, i) => {
       const o = this.boats[i];
       if (!o) return;
-      o.g.position.set(b.x, b.y, b.z);
+      const land = this.track.land;
+      o.g.position.set(b.x, b.gy + b.y, b.z);
       o.g.rotation.y = b.yaw;
       const mx = b.x - o.lx;
       const mz = b.z - o.lz;
@@ -881,8 +935,18 @@ export class World {
       o.body.rotation.z += (lean - o.body.rotation.z) * Math.min(1, dt * 8);
       // The hull really slides now; a little extra swing still sells it.
       o.body.rotation.y += (-b.drift * 0.12 - o.body.rotation.y) * Math.min(1, dt * 7);
-      o.body.rotation.x = b.y > 0.05 ? -0.15 : Math.sin(t * 3 + i) * 0.025 - Math.min(0.08, b.spd * 0.003);
-      o.body.position.y = b.y > 0.05 ? 0 : Math.sin(t * 2.4 + i * 1.7) * 0.06;
+      // On land the truck tips with the slope (and its jumps); on water it bobs.
+      o.body.rotation.x = land
+        ? -b.pt
+        : b.y > 0.05
+          ? -0.15
+          : Math.sin(t * 3 + i) * 0.025 - Math.min(0.08, b.spd * 0.003);
+      o.body.position.y =
+        b.y > 0.05
+          ? 0
+          : land
+            ? Math.sin(t * 30 + i) * Math.min(0.04, b.spd * 0.002)
+            : Math.sin(t * 2.4 + i * 1.7) * 0.06;
       const lv = b.lv;
       for (const sp of o.sparks) {
         sp.visible = lv > 0;
@@ -904,9 +968,9 @@ export class World {
       o.shield.rotation.y = t;
       o.prop.visible = (b.f & F_PROP) !== 0;
       o.prop.rotation.z = t * 25;
-      o.wake.visible = b.y < 0.1 && b.spd > 4;
+      o.wake.visible = !land && b.y < 0.1 && b.spd > 4;
       o.wake.scale.set(1 + b.spd / 30, 1, 1 + b.spd / 9);
-      o.shadow.position.y = 0.05 - b.y;
+      o.shadow.position.y = (land ? 0.15 : 0.05) - b.y;
       o.shadow.scale.set(1 - Math.min(0.5, b.y * 0.1), 1, 1.8 - Math.min(0.9, b.y * 0.18));
     });
 
@@ -923,10 +987,18 @@ export class World {
     this.track.grandmas.forEach((g, i) => {
       if (gone.has(i)) return;
       // Face the lane, hop and sway to be seen.
-      put(i, g.x, g.y + Math.abs(Math.sin(t * 4 + i)) * 0.22, g.z, t * 0.6 + i, Math.sin(t * 6 + i) * 0.12);
+      const y = g.y + (this.track.land ? groundS(this.track, g.s) : 0);
+      put(i, g.x, y + Math.abs(Math.sin(t * 4 + i)) * 0.22, g.z, t * 0.6 + i, Math.sin(t * 6 + i) * 0.12);
     });
     for (const l of v.loose)
-      put(l[0], l[2], l[3] - (l[1] === 3 ? 0.7 : 0.3), l[4], t * 2 + l[0], Math.sin(t * 8) * 0.2);
+      put(
+        l[0],
+        l[2],
+        groundAt(this.track, l[2], l[4]) + l[3] - (l[1] === 3 ? 0.7 : 0.3),
+        l[4],
+        t * 2 + l[0],
+        Math.sin(t * 8) * 0.2,
+      );
     v.boats.forEach((b, i) => {
       const o = this.boats[i];
       if (!o) return;
@@ -949,11 +1021,15 @@ export class World {
       tmpQ.setFromEuler(tmpE.set(0.3, t * 1.6 + i, 0));
       this.boxes.setMatrixAt(
         i,
-        tmpM.compose(tmpP.set(bx.x, 1.3 + Math.sin(t * 2 + i) * 0.2, bx.z), tmpQ, tmpS.set(s, s, s)),
+        tmpM.compose(
+          tmpP.set(bx.x, (this.boxY[i] ?? 0) + 1.3 + Math.sin(t * 2 + i) * 0.2, bx.z),
+          tmpQ,
+          tmpS.set(s, s, s),
+        ),
       );
       tmpQ.identity();
       const g = s * (1 + Math.sin(t * 3 + i) * 0.12);
-      this.glow.setMatrixAt(i, tmpM.compose(tmpP.set(bx.x, 0.06, bx.z), tmpQ, tmpS.set(g, g, g)));
+      this.glow.setMatrixAt(i, tmpM.compose(tmpP.set(bx.x, (this.boxY[i] ?? 0) + 0.12, bx.z), tmpQ, tmpS.set(g, g, g)));
     });
     this.boxes.instanceMatrix.needsUpdate = true;
     this.glow.instanceMatrix.needsUpdate = true;
@@ -963,9 +1039,11 @@ export class World {
       r.visible = !!ri;
       if (!ri) return;
       const p = Math.min(1, Math.max(0, ri[4]));
+      const g0 = groundAt(this.track, ri[0], ri[1]);
+      const g1 = groundAt(this.track, ri[2], ri[3]);
       r.position.set(
         ri[0] + (ri[2] - ri[0]) * p,
-        1.4 + Math.sin(Math.PI * p) * 4.5 - p * 0.8,
+        g0 + (g1 - g0) * p + 1.4 + Math.sin(Math.PI * p) * 4.5 - p * 0.8,
         ri[1] + (ri[3] - ri[1]) * p,
       );
       r.rotation.set(Math.PI / 2, 0, t * 8);
@@ -981,10 +1059,12 @@ export class World {
       const pos = line.geometry.attributes.position as THREE.BufferAttribute;
       const bx = b.x - Math.sin(b.yaw) * 1.9;
       const bz = b.z - Math.cos(b.yaw) * 1.9;
+      const y0 = b.gy + b.y + 1.8;
+      const y1 = groundAt(this.track, l[2], l[4]) + l[3] + 0.8;
       for (let k = 0; k < 8; k++) {
         const f = k / 7;
         const sag = Math.sin(Math.PI * f) * 0.6;
-        pos.setXYZ(k, bx + (l[2] - bx) * f, 1.8 + (l[3] + 0.8 - 1.8) * f - sag, bz + (l[4] - bz) * f);
+        pos.setXYZ(k, bx + (l[2] - bx) * f, y0 + (y1 - y0) * f - sag, bz + (l[4] - bz) * f);
       }
       pos.needsUpdate = true;
     });
@@ -992,7 +1072,7 @@ export class World {
       const wv = v.waves[i];
       w.visible = !!wv;
       if (!wv) return;
-      w.position.set(wv[0], 0, wv[1]);
+      w.position.set(wv[0], groundAt(this.track, wv[0], wv[1]), wv[1]);
       w.rotation.y = wv[2];
       w.scale.set(1, 1 + Math.sin(t * 12) * 0.08, 1);
     });
@@ -1000,7 +1080,7 @@ export class World {
       const an = v.anchors[i];
       a.visible = !!an;
       if (!an) return;
-      a.position.set(an[0], 0.3 + Math.sin(t * 3 + i) * 0.1, an[1]);
+      a.position.set(an[0], groundAt(this.track, an[0], an[1]) + 0.3 + Math.sin(t * 3 + i) * 0.1, an[1]);
       a.rotation.y = t;
     });
   }
@@ -1012,9 +1092,13 @@ export class World {
     const look = new THREE.Vector3();
     let fov = this.fov;
     let k = 1 - Math.exp(-dt * 6);
+    // Ground under the boat being followed: the camera stays above land near that height (not on
+    // the trestle overhead, nor under it).
+    let gy = Number.NaN;
     if (cam.k === 'chase' || cam.k === 'side') {
       const b = v.boats[cam.team];
       if (!b) return;
+      gy = b.gy;
       const dx = Math.sin(b.yaw);
       const dz = Math.cos(b.yaw);
       if (cam.k === 'chase') {
@@ -1031,19 +1115,20 @@ export class World {
         const cx = Math.sin(this.camH);
         const cz = Math.cos(this.camH);
         const back = cam.high ? 8 : cam.far ? 11 : 6.6;
-        const up = cam.high ? 7.5 : cam.far ? 5.2 : 2.7;
+        // A pickup with crew in the bed stands taller than a boat: sit a little higher behind it.
+        const up = (cam.high ? 7.5 : cam.far ? 5.2 : 2.7) + (this.track.land ? 0.6 : 0);
         const swing = cam.high ? 0 : -b.drift * 0.9;
         const ahead = cam.high ? 14 : 9;
-        pos.set(b.x - cx * back - cz * swing, b.y * 0.7 + up, b.z - cz * back + cx * swing);
-        look.set(b.x + cx * ahead, b.y * 0.85 + (cam.high ? 0.4 : 1.3), b.z + cz * ahead);
+        pos.set(b.x - cx * back - cz * swing, b.gy + b.y * 0.7 + up, b.z - cz * back + cx * swing);
+        look.set(b.x + cx * ahead, b.gy + b.y * 0.85 + (cam.high ? 0.4 : 1.3), b.z + cz * ahead);
         // In a narrow shortcut: close behind, under its low roof, on its centre line clear of the posts.
         const c = b.f & F_CUT ? this.track.cuts.find((c) => Math.abs(cutLocal(c, b.x, b.z).d) < c.half + 2) : null;
         if (c) {
           const u = cutLocal(c, b.x, b.z).u;
           const p = cutAt(c, u - 4.4, 0);
           const l = cutAt(c, u + 9, 0);
-          pos.set(p.x, b.y * 0.7 + 2.5, p.z);
-          look.set(l.x, 1.3, l.z);
+          pos.set(p.x, b.gy + b.y * 0.7 + 2.5, p.z);
+          look.set(l.x, b.gy + 1.3, l.z);
           this.camH = c.h;
         }
         fov = (this.phone ? 76 : 62) + (cam.high ? 4 : Math.max(0, Math.min(7, (b.spd - 14) * 0.6)));
@@ -1057,8 +1142,8 @@ export class World {
         // On the stern beside the thrower, looking out over one side and a little ahead.
         const rx = -Math.cos(b.yaw) * cam.side;
         const rz = Math.sin(b.yaw) * cam.side;
-        pos.set(b.x - dx * 2.2 - rx * 0.8, b.y + 3.2, b.z - dz * 2.2 - rz * 0.8);
-        look.set(b.x + rx * 14 + dx * 7, 0.6, b.z + rz * 14 + dz * 7);
+        pos.set(b.x - dx * 2.2 - rx * 0.8, b.gy + b.y + 3.2, b.z - dz * 2.2 - rz * 0.8);
+        look.set(b.x + rx * 14 + dx * 7, b.gy + 0.6, b.z + rz * 14 + dz * 7);
         fov = 72;
         k = 1 - Math.exp(-dt * 14);
       }
@@ -1067,22 +1152,24 @@ export class World {
       if (!list.length) return;
       let cx = 0;
       let cz = 0;
+      let cy = 0;
       let h = 0;
       for (const b of list) {
         cx += b.x / list.length;
         cz += b.z / list.length;
+        cy += b.gy / list.length;
       }
       let spread = 10;
       for (const b of list) spread = Math.max(spread, Math.hypot(b.x - cx, b.z - cz));
       for (const b of list) h += b.yaw / list.length;
       const dist = Math.min(150, 22 + spread * 1.4);
-      pos.set(cx - Math.sin(h) * dist * 0.75, dist * 0.75, cz - Math.cos(h) * dist * 0.75);
-      look.set(cx + Math.sin(h) * 6, 0, cz + Math.cos(h) * 6);
+      pos.set(cx - Math.sin(h) * dist * 0.75, cy + dist * 0.75, cz - Math.cos(h) * dist * 0.75);
+      look.set(cx + Math.sin(h) * 6, cy, cz + Math.cos(h) * 6);
       k = 1 - Math.exp(-dt * 2.5);
     } else {
       if (!this.camInit && cam.yaw !== undefined) this.orbitA = cam.yaw + 2.3;
       this.orbitA += dt * 0.35;
-      const y = cam.y ?? 0;
+      const y = (cam.y ?? 0) + groundAt(this.track, cam.x, cam.z);
       pos.set(cam.x + Math.sin(this.orbitA) * 11, 4.5 + y * 0.8, cam.z + Math.cos(this.orbitA) * 11);
       look.set(cam.x, 1.2 + y, cam.z);
       k = 1 - Math.exp(-dt * 5);
@@ -1093,6 +1180,11 @@ export class World {
       this.camInit = true;
     }
     this.camPos.lerp(pos, k);
+    // Never under a hill between the camera and the truck.
+    if (this.track.land && !Number.isNaN(gy)) {
+      const g = groundAt(this.track, this.camPos.x, this.camPos.z);
+      if (g < gy + 5) this.camPos.y = Math.max(this.camPos.y, g + 1.2);
+    }
     this.camLook.lerp(look, k);
     this.camera.position.copy(this.camPos);
     if (this.shake > 0) {
@@ -1128,7 +1220,14 @@ export class World {
     const above = this.camera.position.y > 7.2;
     for (const o of this.roofs) o.visible = !above;
     this.atmosphere(dt);
-    this.renderer.render(this.scene, this.camera);
+    if (this.back) {
+      this.back.update(this.camera, this.time);
+      this.renderer.autoClear = false;
+      this.renderer.clear();
+      this.renderer.render(this.back.scene, this.back.camera);
+      this.renderer.clearDepth();
+      this.renderer.render(this.scene, this.camera);
+    } else this.renderer.render(this.scene, this.camera);
   }
 
   /** Under the forest canopy the light turns green and shady and the haze closes in. */
@@ -1143,19 +1242,30 @@ export class World {
         best = i;
       }
     }
-    const want = t.map.zones[t.ZONE[best] ?? 0]?.decor === 'forest' && bd < 60 * 60 ? 1 : 0;
+    const decor = t.map.zones[t.ZONE[best] ?? 0]?.decor;
+    const want = decor === 'forest' && bd < 60 * 60 ? 1 : 0;
     this.forest += (want - this.forest) * Math.min(1, dt * 1.2);
+    this.smoke += ((decor === 'burning' ? 1 : 0) - this.smoke) * Math.min(1, dt * 0.8);
     const f = this.forest;
-    this.fog.color.set(t.map.fog).lerp(FOREST_FOG, f * 0.75);
-    this.fog.near = (this.phone ? 60 : 100) * (1 - 0.55 * f);
-    this.fog.far = (this.phone ? 200 : 400) * (1 - 0.5 * f);
-    this.hemi.color.set('#eaf6ff').lerp(FOREST_LIGHT, f);
+    const sm = this.smoke;
+    this.fog.color
+      .set(t.map.fog)
+      .lerp(FOREST_FOG, f * 0.75)
+      .lerp(SMOKE_FOG, sm * 0.6);
+    this.fog.near = (this.phone ? 60 : 100) * (1 - 0.55 * f - 0.5 * sm);
+    this.fog.far = (this.phone ? 200 : 400) * (1 - 0.5 * f - 0.35 * sm);
+    this.renderer.setClearColor(this.fog.color);
+    this.hemi.color
+      .set(t.land ? '#ffe2c4' : '#eaf6ff')
+      .lerp(FOREST_LIGHT, f)
+      .lerp(SMOKE_LIGHT, sm * 0.7);
     this.hemi.intensity = 1.5 - 0.3 * f;
     this.sun.intensity = 2.0 - 0.7 * f;
   }
 
   dispose() {
     this.disposed = true;
+    this.back?.dispose();
     const seen = new Set<unknown>();
     this.scene.traverse((o) => {
       const m = o as THREE.Mesh;
@@ -1210,6 +1320,8 @@ export function lerpView(a: View, b: View, k: number): View {
         x: L(aa.x, bb.x),
         z: L(aa.z, bb.z),
         y: L(aa.y, bb.y),
+        gy: L(aa.gy, bb.gy),
+        pt: L(aa.pt, bb.pt),
         h: A(aa.h, bb.h),
         yaw: A(aa.yaw, bb.yaw),
         spd: L(aa.spd, bb.spd),

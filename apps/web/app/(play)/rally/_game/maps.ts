@@ -12,10 +12,23 @@ export type MapId = 'flood' | 'fire';
 
 export interface Zone {
   name: string;
-  /** Half the width of the water lane in metres (a segment may override it). */
+  /** Half the width of the lane in metres (a segment may override it). */
   half: number;
-  /** What lines the banks. */
-  decor: 'pier' | 'temple' | 'village' | 'market' | 'forest' | 'tunnel' | 'fields' | 'bridge';
+  /** What lines the banks (flood) or the road (fire). */
+  decor:
+    | 'pier'
+    | 'temple'
+    | 'village'
+    | 'market'
+    | 'forest'
+    | 'tunnel'
+    | 'fields'
+    | 'bridge'
+    | 'rubber'
+    | 'hill'
+    | 'burning'
+    | 'creek'
+    | 'yard';
 }
 
 /**
@@ -37,10 +50,16 @@ export interface MapDef {
   ramps: RampDef[];
   /**
    * Shortcuts across a hairpin: a gap in the bank at `from` opens onto a straight narrow channel that
-   * comes back out at `to`. [from s, to s, side, half width, what is inside: staggered posts or
-   * item boxes that only give good things].
+   * comes back out at `to`. [from s, to s, side, half width, what is inside: staggered posts, item
+   * boxes that only give good things, trees to weave through, or nothing but a climb so steep that
+   * only nitro gets up it].
    */
-  cuts: [number, number, -1 | 1, number, 'posts' | 'boxes'][];
+  cuts: [number, number, -1 | 1, number, 'posts' | 'boxes' | 'trees' | 'steep'][];
+  /**
+   * A land course: the road has hills ([s, height m, crest radius m]: straight grades between knots,
+   * rounded by a curve of that radius, 160 m if left out) and soft shoulders instead of banks.
+   */
+  hills?: [number, number, number?][];
   /** Boost pads: [s, lateral centre (right +)]. */
   pads: [number, number][];
   /** Fast-flowing water that carries a boat along: [from s, to s, lateral centre, half width]. */
@@ -230,21 +249,140 @@ export const MAPS: Record<MapId, MapDef> = {
     id: 'fire',
     name: 'ไฟลามสวนยาง',
     vehicle: 'รถกระบะกู้ภัย',
-    blurb: 'ขับกระบะฝ่าฝุ่นควันในสวนยาง ข้ามสะพานไม้ ก่อนแนวไฟจะลามถึง',
-    ready: false,
-    zones: [],
-    segs: [],
-    ramps: [],
-    cuts: [],
-    pads: [],
+    blurb: 'ซิ่งกระบะเหินเนินในสวนยาง ไต่หักศอกขึ้นเขา ฝ่าแนวไฟบนสันเขา ข้ามสะพานไม้สูง แล้วบินข้ามห้วยไปวัดบนเนิน',
+    ready: true,
+    // 2.34 km to the line (docs/rally-map-plan/fire/route.py draws and checks it): a village, rubber
+    // rows over three jump crests and an S, two hairpins up the hill, the burning ridge, a steep drop
+    // onto a trestle high over the rubber rows, the ravine (jumped on nitro), the smokehouse yard and
+    // the temple on its hill.
+    zones: [
+      { name: 'หมู่บ้านต้นทาง', half: 13, decor: 'village' },
+      { name: 'สวนยางเนินลูกคลื่น', half: 10, decor: 'rubber' },
+      { name: 'ทางขึ้นเขา', half: 9, decor: 'hill' },
+      { name: 'สันเขาแนวไฟ', half: 10, decor: 'burning' },
+      { name: 'ทางลงเขา', half: 10, decor: 'hill' },
+      { name: 'ลำห้วย', half: 8, decor: 'creek' },
+      { name: 'ลานโรงรมยาง', half: 8, decor: 'yard' },
+      { name: 'วัดบนเนิน', half: 13, decor: 'temple' },
+    ],
+    segs: [
+      [70, 0, 0],
+      [50, 0, 0],
+      [40, -30, 1],
+      [60, 0, 1],
+      [40, 30, 1],
+      [80, 0, 1],
+      [50, -80, 1],
+      [70, 160, 1],
+      [50, -80, 1],
+      [60, 0, 1],
+      [60, -90, 1],
+      [70, 0, 2],
+      [70, 180, 2],
+      [100, 0, 2],
+      [70, -180, 2],
+      [130, 0, 2],
+      [50, -90, 2],
+      [80, 0, 3],
+      [60, -80, 3],
+      [80, 160, 3],
+      [60, -80, 3],
+      [60, 0, 3],
+      [60, -90, 3],
+      [60, 0, 4],
+      // The trestle over the rubber rows.
+      [90, 0, 4, 8],
+      [60, 0, 4],
+      [60, -45, 4],
+      [50, 0, 4],
+      [50, 0, 4],
+      [50, 110, 5],
+      // The bridge over the creek.
+      [40, 0, 5, 6],
+      [70, -155, 5],
+      [30, 0, 6],
+      [18, 90, 6],
+      [26, 0, 6],
+      [18, -90, 6],
+      [40, 0, 6],
+      [18, -90, 6],
+      [26, 0, 6],
+      [18, 90, 6],
+      [40, 0, 6],
+      [60, -30, 7, 12],
+      [70, 0, 7],
+    ],
+    hills: [
+      [0, 0],
+      [160, 0],
+      [190, 4, 38],
+      [260, 0, 60],
+      [300, 4.5, 36],
+      [340, 0, 60],
+      [510, 0],
+      [540, 4, 32],
+      [630, 0, 60],
+      [770, 10],
+      [940, 22],
+      [1070, 33],
+      [1120, 34, 80],
+      [1340, 32],
+      [1520, 30, 60],
+      [1580, 22, 80],
+      [1670, 17],
+      [1790, 8],
+      [1830, 9, 26],
+      [1890, 3, 40],
+      [2080, 3],
+      [2284, 3],
+      [2344, 8],
+      [2414, 8],
+    ],
+    // The ravine: on nitro the ramp throws the pickup straight over the creek to the far side.
+    ramps: [[1888, 0, 1, 2039]],
+    cuts: [
+      [361, 487, 1, 7, 'trees'],
+      [840, 970, -1, 6, 'steep'],
+      [1223, 1376, 1, 8, 'trees'],
+      [2089, 2234, -1, 6, 'posts'],
+    ],
+    pads: [
+      [480, 0],
+      [1100, 0],
+      [1560, 3],
+      [2300, 0],
+    ],
     currents: [],
     bridges: [],
-    boxes: [],
-    roofs: [],
-    trees: [],
-    sky: '#f0b27a',
-    water: '#8a6a3f',
-    fog: '#e8a06a',
+    boxes: [230, 600, 980, 1420, 1860, 2250],
+    // Porches where grandmas wait for the pickup.
+    roofs: [
+      [110, 1],
+      [150, -1],
+      [300, -1],
+      [560, 1],
+      [720, 1],
+      [900, -1],
+      [1010, -1],
+      [1180, 1],
+      [1260, -1],
+      [1440, 1],
+      [1480, -1],
+      [1720, 1],
+      [2000, -1],
+      [2150, 1],
+      [2300, -1],
+    ],
+    // Burning trees fallen across the ridge road.
+    trees: [
+      [1150, -4],
+      [1290, 3],
+      [1450, -3],
+      [1505, 4],
+    ],
+    sky: '#f2b47c',
+    water: '#5f8f9a',
+    fog: '#e4a374',
   },
 };
 

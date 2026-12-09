@@ -73,7 +73,7 @@ export function cloud() {
  * The sky dome with two rings of hazy mountains, painted with vertex colours and unlit, so it costs
  * one draw call. It follows the camera, so it never comes closer.
  */
-export function skyDome(r: number, top: string, horizon: string, seed: () => number) {
+export function skyDome(r: number, top: string, horizon: string, seed: () => number, peaks = true) {
   const P: THREE.BufferGeometry[] = [];
   const dome = new THREE.SphereGeometry(r, 16, 10, 0, Math.PI * 2, 0, Math.PI / 2 + 0.2);
   const g = dome.toNonIndexed();
@@ -91,10 +91,12 @@ export function skyDome(r: number, top: string, horizon: string, seed: () => num
   }
   g.setAttribute('color', new THREE.BufferAttribute(a, 3));
   P.push(g);
-  for (const [dist, col, n] of [
-    [0.92, '#a9c6d6', 22],
-    [0.8, '#86a8bb', 26],
-  ] as const)
+  for (const [dist, col, n] of peaks
+    ? ([
+        [0.92, '#a9c6d6', 22],
+        [0.8, '#86a8bb', 26],
+      ] as const)
+    : [])
     for (let i = 0; i < n; i++) {
       const ang = (i / n) * Math.PI * 2 + seed() * 0.2;
       const rad = r * (0.07 + seed() * 0.08);

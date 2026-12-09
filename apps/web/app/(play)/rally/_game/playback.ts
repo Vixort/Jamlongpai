@@ -19,7 +19,7 @@ export class Playback {
   private delay = 0.15;
   private lastNow = Number.NaN;
   /** Per boat: how far a late snapshot moved it, shown fading out instead of as a jump. */
-  private corr: { x: number; y: number; z: number; yaw: number }[] = [];
+  private corr: { x: number; y: number; z: number; gy: number; yaw: number }[] = [];
   private started = false;
 
   push(v: View, nowMs: number) {
@@ -41,7 +41,7 @@ export class Playback {
     after.boats.forEach((b, i) => {
       const a = before.boats[i];
       if (!a) return;
-      const c = this.corr[i] ?? { x: 0, y: 0, z: 0, yaw: 0 };
+      const c = this.corr[i] ?? { x: 0, y: 0, z: 0, gy: 0, yaw: 0 };
       this.corr[i] = c;
       const dx = a.x - b.x;
       const dz = a.z - b.z;
@@ -50,6 +50,7 @@ export class Playback {
       c.x += dx;
       c.z += dz;
       c.y += a.y - b.y;
+      c.gy += a.gy - b.gy;
       c.yaw += angleDiff(a.yaw, b.yaw);
     });
   }
@@ -73,9 +74,10 @@ export class Playback {
         if (!c) return b;
         c.x *= fade;
         c.y *= fade;
+        c.gy *= fade;
         c.z *= fade;
         c.yaw *= fade;
-        return { ...b, x: b.x + c.x, y: Math.max(0, b.y + c.y), z: b.z + c.z, yaw: b.yaw + c.yaw };
+        return { ...b, x: b.x + c.x, y: Math.max(0, b.y + c.y), gy: b.gy + c.gy, z: b.z + c.z, yaw: b.yaw + c.yaw };
       }),
     };
   }

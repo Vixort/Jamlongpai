@@ -1,6 +1,21 @@
 import { DRIVER_ITEMS, type DriverItem, draw, ITEMS, THROWER_ITEMS, type ThrowerItem } from './items';
 import type { MapId } from './maps';
-import { at, buildTrack, cutAt, cutLocal, cutS, halfAt, headingAt, inCurrent, locate, rng, type Track } from './track';
+import {
+  at,
+  buildTrack,
+  cutAt,
+  cutLocal,
+  cutS,
+  cutY,
+  gradeS,
+  groundS,
+  halfAt,
+  headingAt,
+  inCurrent,
+  locate,
+  rng,
+  type Track,
+} from './track';
 
 /**
  * ซิ่งกู้ภัย! on the big screen. Teams of two race one boat down a single flooded route: the driver
@@ -21,6 +36,10 @@ export const BRAKE_SPD = 7;
 export const WALL = 1.6;
 /** How close a boat's centre gets to the walls of a shortcut. */
 export const CUT_WALL = 1;
+/** On a land course: the dirt beside the road a pickup can run onto (slowly) before the trees. */
+export const SHOULDER = 3;
+/** How hard a hill pulls: m/s of top speed per unit of grade. */
+const HILL = 45;
 export const DECK = 6;
 export const RING_T = 0.55;
 export const CATCH = 3;
@@ -109,7 +128,10 @@ export interface Boat {
   x: number;
   z: number;
   h: number;
+  /** Height above the ground; the ground's height under the boat; the nose's pitch (up +). */
   y: number;
+  gy: number;
+  pt: number;
   vy: number;
   vx: number;
   vz: number;
@@ -469,8 +491,19 @@ export class RallySim {
     // A fast current carries the boat along.
     const carried = !b.air && target > 0 && inCurrent(tr, b.s, b.lat);
     if (carried) target += 7;
+    // On land: uphill slows, downhill speeds up; the dirt shoulder drags; a steep cut stops all but nitro.
+    const cut = tr.cuts[b.sc];
+    let steep = false;
+    if (tr.land && !b.air && target > 0) {
+      target -= (cut ? (cut.y1 - cut.y0) / cut.len : gradeS(tr, b.s)) * HILL;
+      if (!cut && Math.abs(b.lat) > halfAt(tr, b.s) - WALL) target *= 0.65;
+      if (cut?.steep && !fast) {
+        target = Math.min(target, 3);
+        steep = true;
+      }
+    }
     if (b.stun > 0) target = 0;
-    const rate = b.spd < target ? (fast || carried ? ACC * 2.5 : ACC) : d.br ? 22 : 6;
+    const rate = b.spd < target ? (fast || carried ? ACC * 2.5 : ACC) : d.br || steep ? 22 : 6;
     b.spd += Math.sign(target - b.spd) * Math.min(Math.abs(target - b.spd), rate * dt);
 
     // Drifting: needs the button, a turn and some speed. The nose kicks into the bend and the hull
@@ -554,6 +587,7 @@ export class RallySim {
             if (b.superAir) this.event('air', b, 'ซูเปอร์เหินฝาย!', 1);
             else this.event('air', b, 'เหินข้ามฝาย!', 0.6);
           } else b.vy = 6 + 0.12 * b.spd;
+          if (tr.land && !b.leap) b.vy += b.spd * gradeS(tr, b.s);
           break;
         }
       }
@@ -565,6 +599,32 @@ export class RallySim {
         }
       }
     }
+    // The ground under the boat (0 on water). On a crest the road falls away faster than gravity
+    // pulls, so a fast pickup takes off.
+    if (tr.land) {
+      const gy = b.gy;
+      const c = tr.cuts[b.sc];
+      b.gy = c ? cutY(c, cutLocal(c, b.x, b.z).u) : groundS(tr, b.s);
+      if (b.air) b.y -= b.gy - gy;
+      else if (!c && b.spd > 10) {
+        const bend = (groundS(tr, b.s + 4) - 2 * groundS(tr, b.s) + groundS(tr, b.s - 4)) / 16;
+        if (-bend * b.spd * b.spd > 9.8) {
+          b.air = true;
+          b.airT = 0;
+          b.tricks = 0;
+          b.trickT = 0;
+          b.jump = 1;
+          b.superAir = false;
+          this.endDrift(b);
+          b.vy = b.spd * gradeS(tr, b.s);
+          b.y = 0.01;
+        }
+      }
+      const pitch = b.air
+        ? Math.max(-0.45, Math.min(0.45, Math.atan2(b.vy, Math.max(8, b.spd)) * 0.7))
+        : Math.atan(c ? (c.y1 - c.y0) / c.len : gradeS(tr, b.s));
+      b.pt += (pitch - b.pt) * Math.min(1, dt * 8);
+    }
     if (b.air) {
       b.airT += dt;
       if (d.tr !== b.seen.tr) {
@@ -575,7 +635,7 @@ export class RallySim {
         }
       }
       if (b.trickT > 0) b.trickT = Math.max(0, b.trickT - dt);
-      b.vy -= (b.leap ? b.leap.g : b.nitro > 0 ? 9 : 18) * dt;
+      b.vy -= (b.leap ? b.leap.g : b.nitro > 0 ? 9 : tr.land ? 13 : 18) * dt;
       b.y += b.vy * dt;
       if (b.y <= 0) {
         b.y = 0;
@@ -600,6 +660,10 @@ export class RallySim {
           if (b.jump === 3) {
             b.charges = Math.min(3, b.charges + 1);
             this.toast(b, 'ลงสวย! ได้ไนโตร 1 ขีด');
+          } else if (tr.land && b.airT > 0.35) {
+            // Over the hills: every clean landing tops up the nitro, ready for the cliff.
+            b.charges = Math.min(3, b.charges + 0.4);
+            this.toast(b, 'ลงสวย! ไนโตร +');
           }
         }
       }
@@ -645,12 +709,12 @@ export class RallySim {
   private keepIn(b: Boat, dt: number) {
     const tr = this.track;
     const loc = locate(tr, b.x, b.z, b.s);
-    const lim = halfAt(tr, loc.s) - WALL;
+    const lim = halfAt(tr, loc.s) - WALL + (tr.land ? SHOULDER : 0);
     const inLane = Math.abs(loc.lat) <= lim;
     // Through the gap in the bank at the mouth of a shortcut.
     if (b.sc < 0 && !inLane) {
       b.sc = tr.cuts.findIndex((c) => {
-        if (c.side !== Math.sign(loc.lat) || Math.abs(loc.s - c.s0) > 10) return false;
+        if (c.side !== Math.sign(loc.lat) || Math.abs(loc.s - c.s0) > (tr.land ? 30 : 10)) return false;
         const q = cutLocal(c, b.x, b.z);
         return q.u >= 0 && Math.abs(q.d) <= c.half - CUT_WALL;
       });
@@ -739,6 +803,8 @@ export class RallySim {
     b.stuck = 0;
     b.air = false;
     b.y = 0;
+    b.gy = groundS(this.track, s);
+    b.pt = 0;
     b.sc = -1;
     b.leap = null;
     b.superAir = false;
@@ -1056,7 +1122,7 @@ export class RallySim {
       for (let j = i + 1; j < bs.length; j++) {
         const a = bs[i]!;
         const c = bs[j]!;
-        if (Math.abs(a.y - c.y) > 1.2) continue;
+        if (Math.abs(a.y + a.gy - c.y - c.gy) > 1.2) continue;
         if (Math.hypot(c.x - a.x, c.z - a.z) > 5) continue;
         // Each hull is two circles, bow and stern, so boats touch side by side and nose to tail
         // where they look like they do: the closest pair of circles decides.
@@ -1280,6 +1346,8 @@ function newBoat(team: number, x: number, z: number, h: number, s: number, lat: 
     z,
     h,
     y: 0,
+    gy: 0,
+    pt: 0,
     vy: 0,
     vx: 0,
     vz: 0,

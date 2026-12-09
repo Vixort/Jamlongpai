@@ -266,6 +266,9 @@ const FIRE = ['#ffd36b', '#ff8a2b', '#ff5a3c'].map((c) => new THREE.Color(c));
 const NITRO = ['#9fe8ff', '#5fb4ff', '#ffffff'].map((c) => new THREE.Color(c));
 const GOLD = ['#ffe27a', '#ffd23f', '#ff9ec7', '#ffffff'].map((c) => new THREE.Color(c));
 const DEBRIS = ['#8a5a36', '#c98b4e', '#d24a3a', '#f4ecd8'].map((c) => new THREE.Color(c));
+const DUST = ['#c9976a', '#b07c52', '#dcb48a'].map((c) => new THREE.Color(c));
+const SMOKE = ['#4a3f3a', '#5c4f47', '#3a3330'].map((c) => new THREE.Color(c));
+const EMBER = ['#ffb347', '#ff7a1a', '#ffd36b'].map((c) => new THREE.Color(c));
 const CONFETTI = ['#e8473a', '#f5c842', '#2f7bd0', '#3fbf6f', '#d07be8'].map((c) => new THREE.Color(c));
 
 const pick = <T>(a: T[]) => a[Math.floor(Math.random() * a.length)]!;
@@ -280,8 +283,17 @@ export class Fx {
   private uScale = { value: 500 };
   /** Fewer particles on a phone. */
   private rate: number;
+  /** Fires in the scenery that flicker, smoke and throw embers when the camera is near: x, y, z. */
+  fires: number[] = [];
+  private amb = 0;
 
-  constructor(scene: THREE.Scene, teams: number, phone: boolean) {
+  /** `land`: dust off the wheels, no foam wakes. */
+  constructor(
+    scene: THREE.Scene,
+    teams: number,
+    phone: boolean,
+    readonly land = false,
+  ) {
     this.rate = phone ? 0.45 : 1;
     this.water = new Pool(phone ? 500 : 1400, false, this.uScale);
     this.light = new Pool(phone ? 300 : 800, true, this.uScale);
@@ -343,7 +355,7 @@ export class Fx {
           rnd(0.6, 1.1),
           rnd(0.2, 0.35),
           rnd(0.4, 0.6),
-          SPRAY,
+          this.land ? pick(DUST) : SPRAY,
           0.9,
           11,
           0.4,
@@ -354,7 +366,22 @@ export class Fx {
       // A low ring of mist that rolls out over the water.
       for (let i = 0; i < Math.ceil(14 * this.rate); i++) {
         const a = (i / 14) * Math.PI * 2;
-        this.water.add(x, 0.4, z, Math.cos(a) * 5, 0.6, Math.sin(a) * 5, 0.9, 1.2, 3.2, FOAM, 0.3, 0, 2.2);
+        const dust = this.land;
+        this.water.add(
+          x,
+          y + 0.4,
+          z,
+          Math.cos(a) * 5,
+          0.6,
+          Math.sin(a) * 5,
+          dust ? 1.5 : 0.9,
+          1.2,
+          dust ? 4.5 : 3.2,
+          dust ? pick(DUST) : FOAM,
+          dust ? 0.5 : 0.3,
+          0,
+          2.2,
+        );
       }
     }
     if (kind === 'crash') {
@@ -405,16 +432,43 @@ export class Fx {
       const vx = fx * b.spd;
       const vz = fz * b.spd;
       const onWater = b.y < 0.1;
-      this.trails[i]?.update(b.x - fx * 2.3, b.z - fz * 2.3, v.t, onWater ? Math.min(1, b.spd / 12) : 0);
+      // Ground under the boat (0 on water) and the boat's height in the world.
+      const g = b.gy;
+      const y = g + b.y;
+      this.trails[i]?.update(b.x - fx * 2.3, b.z - fz * 2.3, v.t, onWater && !this.land ? Math.min(1, b.spd / 12) : 0);
 
-      if (onWater && w.y > 0.7) this.burst(b.x, 0, b.z, 46, 'splash');
-      if (b.f & F_STUN && !(w.f & F_STUN)) this.burst(b.x, b.y, b.z, 40, 'crash');
-      if (b.f & F_DONE && !(w.f & F_DONE)) this.burst(b.x, b.y, b.z, 80, 'done');
-      if (b.deck > w.deck) this.burst(b.x - fx * 1.2, b.y, b.z - fz * 1.2, 26, 'save');
-      if (b.deck < w.deck) this.burst(b.x - fx * 2.5, 0, b.z - fz * 2.5, 22, 'drop');
+      if (onWater && w.y > 0.7) this.burst(b.x, g, b.z, 46, 'splash');
+      if (b.f & F_STUN && !(w.f & F_STUN)) this.burst(b.x, y, b.z, 40, 'crash');
+      if (b.f & F_DONE && !(w.f & F_DONE)) this.burst(b.x, y, b.z, 80, 'done');
+      if (b.deck > w.deck) this.burst(b.x - fx * 1.2, y, b.z - fz * 1.2, 26, 'save');
+      if (b.deck < w.deck) this.burst(b.x - fx * 2.5, g, b.z - fz * 2.5, 22, 'drop');
+
+      // Red dust rolling off the back wheels, a big plume out of a drift.
+      if (this.land && onWater && b.spd > 4 && dt > 0) {
+        w.spray += dt * this.rate * ((b.spd - 4) * 1.6 + (b.drift ? 26 : 0));
+        while (w.spray >= 1) {
+          w.spray--;
+          const side = b.drift ? -b.drift : Math.random() < 0.5 ? -1 : 1;
+          this.water.add(
+            b.x - fx * 1.8 + rx * side * 1.0,
+            g + 0.3,
+            b.z - fz * 1.8 + rz * side * 1.0,
+            vx * 0.2 + rx * side * rnd(0.5, b.drift ? 5 : 2),
+            rnd(0.6, 2),
+            vz * 0.2 + rz * side * rnd(0.5, b.drift ? 5 : 2),
+            rnd(0.9, 1.6),
+            rnd(0.5, 0.8),
+            rnd(2.2, 3.4),
+            pick(DUST),
+            0.55,
+            -0.3,
+            1.6,
+          );
+        }
+      }
 
       // Spray off the bow, a rooster tail in a drift.
-      if (onWater && b.spd > 5 && dt > 0) {
+      if (!this.land && onWater && b.spd > 5 && dt > 0) {
         w.spray += dt * this.rate * ((b.spd - 5) * 3.5 + (b.drift ? 50 : 0));
         while (w.spray >= 1) {
           w.spray--;
@@ -468,7 +522,7 @@ export class Fx {
             const nitro = b.f & F_NITRO;
             this.light.add(
               b.x - fx * 3.1 + rnd(-0.25, 0.25),
-              b.y + 0.6 + rnd(-0.2, 0.2),
+              y + 0.6 + rnd(-0.2, 0.2),
               b.z - fz * 3.1 + rnd(-0.25, 0.25),
               vx * 0.6 - fx * rnd(5, 9) + rnd(-1, 1),
               rnd(0, 1.5),
@@ -485,7 +539,7 @@ export class Fx {
             const side = Math.random() < 0.5 ? -1 : 1;
             this.light.add(
               b.x - fx * 2.2 + rx * side * 1.0,
-              b.y + 0.35,
+              y + 0.35,
               b.z - fz * 2.2 + rz * side * 1.0,
               vx * 0.7 + rx * side * rnd(1, 4) + rnd(-2, 2),
               rnd(2, 5),
@@ -505,8 +559,80 @@ export class Fx {
       w.f = b.f;
       w.deck = b.deck;
     });
+    this.ambient(camera, dt);
     this.water.update(dt);
     this.light.update(dt);
+  }
+
+  /** The scenery's fires near the camera: licking flames, rising embers and rolling smoke. */
+  private ambient(camera: THREE.PerspectiveCamera, dt: number) {
+    if (!this.fires.length || dt <= 0) return;
+    const cx = camera.position.x;
+    const cz = camera.position.z;
+    const near: number[] = [];
+    for (let i = 0; i < this.fires.length; i += 3) {
+      const d = (this.fires[i]! - cx) ** 2 + (this.fires[i + 2]! - cz) ** 2;
+      if (d < 130 * 130) near.push(i);
+    }
+    if (!near.length) return;
+    this.amb += dt * this.rate * Math.min(140, 30 + near.length * 6);
+    while (this.amb >= 1) {
+      this.amb--;
+      const k = near[Math.floor(Math.random() * near.length)]!;
+      const x = this.fires[k]! + rnd(-0.8, 0.8);
+      const y = this.fires[k + 1]!;
+      const z = this.fires[k + 2]! + rnd(-0.8, 0.8);
+      const r = Math.random();
+      if (r < 0.5) {
+        this.light.add(
+          x,
+          y + rnd(0, 0.6),
+          z,
+          rnd(-0.4, 0.4),
+          rnd(1.5, 3),
+          rnd(-0.4, 0.4),
+          rnd(0.4, 0.8),
+          rnd(0.9, 1.6),
+          0.1,
+          pick(FIRE),
+          0.85,
+          -1.5,
+          1.5,
+        );
+      } else if (r < 0.8) {
+        this.light.add(
+          x,
+          y + 1,
+          z,
+          rnd(-1.5, 1.5),
+          rnd(3, 6),
+          rnd(-1.5, 1.5),
+          rnd(1.6, 3),
+          rnd(0.12, 0.22),
+          0.05,
+          pick(EMBER),
+          1,
+          -0.6,
+          0.4,
+        );
+      } else {
+        this.water.add(
+          x,
+          y + 1.5,
+          z,
+          rnd(-0.5, 0.5) + 1.2,
+          rnd(2, 3.5),
+          rnd(-0.5, 0.5),
+          rnd(2.5, 4),
+          rnd(1.5, 2.5),
+          rnd(6, 9),
+          pick(SMOKE),
+          0.32,
+          -0.2,
+          0.5,
+        );
+      }
+    }
   }
 
   clear() {

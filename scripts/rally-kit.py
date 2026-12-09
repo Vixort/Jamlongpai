@@ -414,8 +414,52 @@ def pad(g):
             g.cyl(0.22, 0.22, 0.2, sx, y, 0.06, '#e8402b', n=6)
 
 
+def pickup(g):
+    """The rescue pickup for the land course, 5.4 m, nose to +y like the boat: team-colour body, a
+    cab, an open bed with the benches where rescued grandmas sit, chunky wheels, a crew member with
+    the rope in the bed. Seats in the game sit 0.45 m higher on land, on the bed floor at 1.1."""
+    glass = '#5f7c8c'
+    g.box(2.1, 5.2, 0.62, 0, 0, 0.78, TEAM)
+    g.box(2.14, 5.3, 0.14, 0, 0, 0.5, DARK)
+    # Cab, bonnet, windscreen and side windows.
+    g.box(2.0, 1.9, 1.0, 0, 0.9, 1.6, TEAM)
+    g.box(1.9, 0.08, 0.68, 0, 1.86, 1.62, glass)
+    g.box(2.02, 1.4, 0.52, 0, 0.95, 1.66, glass)
+    g.box(2.0, 1.8, 0.3, 0, 2.55, 1.2, TEAM)
+    g.box(2.1, 0.25, 0.35, 0, 2.68, 0.62, WHITE)
+    g.box(1.2, 0.08, 0.26, 0, 2.82, 0.75, DARK)
+    for sx in (-0.72, 0.72):
+        g.box(0.42, 0.06, 0.2, sx, 2.8, 1.0, '#fff6c8')
+    # Roof bar under the game's sirens, and a searchlight.
+    g.box(1.5, 0.3, 0.14, 0, 0.55, 2.17, STEEL)
+    g.cyl(0.12, 0.14, 0.18, 0.62, 1.2, 2.2, '#d8d8d8', n=6, r=(PI / 2, 0, 0))
+    # The bed: floor, sides, tailgate with a white stripe, benches along the sides.
+    g.box(2.0, 2.9, 0.08, 0, -1.15, 1.1, '#4a4f55')
+    for sx in (-1.0, 1.0):
+        g.box(0.12, 2.9, 0.55, sx, -1.15, 1.37, TEAM)
+        g.box(0.14, 2.9, 0.06, sx, -1.15, 1.66, WHITE)
+    g.box(2.1, 0.12, 0.55, 0, -2.6, 1.37, TEAM)
+    g.box(2.1, 0.14, 0.12, 0, -2.66, 1.0, WHITE)
+    for sx in (-0.55, 0.55):
+        g.box(0.5, 1.7, 0.1, sx, -1.15, 1.18, '#8a5a3a')
+    for sx in (-0.75, 0.75):
+        g.box(0.3, 0.06, 0.14, sx, -2.68, 0.85, '#e8402b')
+    # Wheels with hubs and arches.
+    for sx in (-1.0, 1.0):
+        for sy in (-1.7, 1.65):
+            g.cyl(0.5, 0.5, 0.42, sx * 1.02, sy, 0.5, DARK, n=10, r=(0, PI / 2, 0))
+            g.cyl(0.25, 0.25, 0.44, sx * 1.03, sy, 0.5, '#b9bec2', n=8, r=(0, PI / 2, 0))
+            g.box(0.2, 1.2, 0.12, sx * 1.08, sy, 1.06, DARK)
+    # A life ring on the tailgate, a flag at the back, and the crew.
+    g.torus(0.24, 0.08, ('#ff6b2c', WHITE, '#ff6b2c', WHITE), 0.55, -2.72, 1.3, r=(PI / 2, 0, 0), seg=12, n=4)
+    g.cyl(0.03, 0.03, 1.8, 0.92, -2.45, 2.0, '#d8d8d8', n=4)
+    g.box(0.03, 0.75, 0.45, 0.92, -2.85, 2.65, TEAM)
+    rescuer(g, -0.5, -2.2, 1.12, 'rope')
+
+
 PIECES = {
     'boat': boat,
+    'pickup': pickup,
     'grandma0': grandma(0),
     'grandma1': grandma(1),
     'ring': ring(False),

@@ -116,7 +116,21 @@ export function cleanThrower(v: unknown): ThrowerInput | null {
 // ——— the race as seen from outside ———
 
 /** One boat: x, z, heading, height, drawn yaw (spins), drift side, drift level, speed, deck, cap, flags. */
-export type BoatWire = [number, number, number, number, number, number, number, number, number, number, number];
+export type BoatWire = [
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+  number,
+];
 export const F_NITRO = 1;
 export const F_BOOST = 2;
 export const F_SHIELD = 4;
@@ -133,7 +147,10 @@ export interface BoatView {
   x: number;
   z: number;
   h: number;
+  /** Height above the ground (in the air), and the ground's height and the nose's pitch there. */
   y: number;
+  gy: number;
+  pt: number;
   yaw: number;
   drift: number;
   lv: number;
@@ -217,6 +234,8 @@ export function viewOf(sim: RallySim): View {
       z: b.z,
       h: b.h,
       y: b.y,
+      gy: b.gy,
+      pt: b.pt,
       yaw: b.h,
       drift: b.drift,
       lv,
@@ -291,7 +310,21 @@ export function packView(v: View) {
   return {
     t: r2(v.t),
     b: v.boats.map(
-      (b): BoatWire => [r2(b.x), r2(b.z), r2(b.h), r2(b.y), r2(b.yaw), b.drift, b.lv, r1(b.spd), b.deck, b.cap, b.f],
+      (b): BoatWire => [
+        r2(b.x),
+        r2(b.z),
+        r2(b.h),
+        r2(b.y),
+        r2(b.yaw),
+        b.drift,
+        b.lv,
+        r1(b.spd),
+        b.deck,
+        b.cap,
+        b.f,
+        r2(b.gy),
+        r2(b.pt),
+      ],
     ),
     g: v.gone,
     l: v.loose.map((l) => [l[0], l[1], r2(l[2]), r2(l[3]), r2(l[4])]),
@@ -322,7 +355,7 @@ export function unpackView(p: unknown): View | null {
   if (typeof o.t !== 'number') return null;
   const boats: BoatView[] = [];
   for (const raw of arr(o.b).slice(0, MAX_TEAMS)) {
-    const b = nums(raw, 11);
+    const b = nums(raw, 13);
     if (!b) return null;
     boats.push({
       x: b[0]!,
@@ -336,6 +369,8 @@ export function unpackView(p: unknown): View | null {
       deck: b[8]!,
       cap: b[9]!,
       f: b[10]!,
+      gy: b[11]!,
+      pt: b[12]!,
     });
   }
   const list = <T>(v: unknown, n: number, max: number) =>

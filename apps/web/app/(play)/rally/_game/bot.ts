@@ -129,10 +129,12 @@ export class DriverBot {
         // Aim for the gap beside the next post, else straight on down the middle.
         p = { ...cutAt(cut, q.u + 7, 0), h: cut.h };
         for (const j of tr.debris) {
-          if (j.kind !== 4) continue;
+          if (j.kind < 3) continue;
           const k = cutLocal(cut, j.x, j.z);
-          if (k.u > q.u - 0.5 && k.u < q.u + 9 && Math.abs(k.d) < cut.half) {
-            p = { ...cutAt(cut, k.u + 0.5, k.d > 0 ? -0.65 : 0.65), h: cut.h };
+          if (k.u > q.u - 0.5 && k.u < q.u + (j.kind === 3 ? 14 : 9) && Math.abs(k.d) < cut.half) {
+            // Posts stand close to the middle, trunks well to one side: go round the other way.
+            const by = Math.abs(k.d) > 2 ? 1.4 : 0.65;
+            p = { ...cutAt(cut, k.u + 0.5, k.d > 0 ? -by : by), h: cut.h };
             break;
           }
         }
@@ -154,17 +156,20 @@ export class DriverBot {
     // Ease off as a grandma comes up so the partner can throw, and to turn into a shortcut.
     const roped = sim.ropes.some((r) => r.team === b.team);
     o.br = !!want && want.dist < 30 && b.spd > 20 && !roped;
-    const posts = tr.debris.some((j) => j.kind === 4 && cut && Math.abs(j.s - (cut.s0 + cut.s1) / 2) < 60);
+    const posts = tr.debris.some((j) => j.kind >= 3 && cut && Math.abs(cutLocal(cut, j.x, j.z).d) < cut.half);
     if (cut && (b.sc >= 0 ? posts && b.spd > 13 : cut.s0 - b.s < 22 && b.spd > 14)) o.br = true;
     if (merging && b.spd > 15) o.br = true;
     // Too fast to get clear of a tree (or lined up wrong for the log) close ahead: brake.
     const blocked = near.some((j) => j.s - b.s < 20 && Math.abs(b.lat - j.lat) < j.r + 1.2);
     if ((blocked || (aimS > 0 && aimS - b.s < 20 && Math.abs(b.lat - lat) > 0.8)) && b.spd > 18) o.br = true;
 
-    // Keep a nitro charge for a super jump off the weir, and fire it just before.
-    const weir = tr.ramps.find((x) => x.size === 2);
+    // Only nitro gets up a steep cut: turn in slowly, then fire it.
+    if (cut?.steep && b.sc >= 0 && b.charges >= 1 && b.nitro <= 0) o.n++;
+    // Keep a nitro charge for a super jump off the weir (on land, the leap over the ravine), and fire it just before.
+    const weir = tr.ramps.find((x) => (tr.land ? x.to !== undefined : x.size === 2));
     const toWeir = weir ? weir.s - b.s : Infinity;
-    const saving = this.skill > 0.5 && toWeir > 0 && toWeir < 500 && b.charges < 2;
+    const steepAhead = tr.cuts.some((c) => c.steep && c.s0 - b.s > -4 && c.s0 - b.s < 250);
+    const saving = this.skill > 0.5 && ((toWeir > 0 && toWeir < 500 && b.charges < 2) || steepAhead);
     if (this.skill > 0.5 && b.charges >= 1 && b.nitro <= 0 && toWeir > 3 && toWeir < 16) o.n++;
     else if (
       !saving &&
@@ -197,7 +202,7 @@ export class DriverBot {
     if (i < 0) return null;
     if (this.cutSeen !== i) {
       this.cutSeen = i;
-      this.cutGo = this.skill > 0.5 && this.rand() < this.skill;
+      this.cutGo = this.skill > 0.5 && this.rand() < this.skill && (!cuts[i]?.steep || b.charges >= 1);
     }
     return this.cutGo ? (cuts[i] ?? null) : null;
   }
